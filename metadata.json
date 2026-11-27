@@ -1,5 +1,5 @@
 {
-  "name": "Remix Registro de Erro ou Inconsistência em Prontuário - CISAM",
+  "name": "Registro de Erro ou Inconsistência em Prontuário - CISAM",
   "description": "Formulário oficial do setor de Controle e Avaliação para notificação de falhas, danos ou inconsistências em prontuários.",
   "requestFramePermissions": [
     "camera"
