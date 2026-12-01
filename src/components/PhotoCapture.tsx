@@ -13,9 +13,12 @@ import {
   CheckCircle2,
   Loader2
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { uploadPhotoToDrive, CISAM_DRIVE_FOLDER_ID, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
-import { GoogleSignInButton } from './GoogleSignInButton';
+import {
+  uploadPhotoToDrive,
+  isDriveUploadConfigured,
+  CISAM_DRIVE_FOLDER_ID,
+  CISAM_DRIVE_FOLDER_URL,
+} from '../services/googleDrive';
 
 interface PhotoCaptureProps {
   valueUrl: string;
@@ -38,7 +41,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
   onChange,
   error,
 }) => {
-  const { user, accessToken, isAuthenticated, signIn, authError } = useAuth();
+  const driveConfigured = isDriveUploadConfigured();
 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isCameraReady, setIsCameraReady] = useState(false);
@@ -159,9 +162,8 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
     }
   };
 
-  const handleUploadToDrive = async (dataUrl: string, fileName: string, currentToken?: string | null) => {
-    const token = currentToken || accessToken;
-    if (!token) return;
+  const handleUploadToDrive = async (dataUrl: string, fileName: string) => {
+    if (!isDriveUploadConfigured()) return;
 
     setIsUploadingToDrive(true);
     setDriveUploadError(null);
@@ -172,7 +174,6 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
         fileName,
         patientName,
         protocolNumber,
-        token,
       });
 
       onChange(dataUrl, fileName, driveResult.id, driveResult.webViewLink);
@@ -204,9 +205,8 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
     stopCamera();
     onChange(dataUrl, fileName);
 
-    // If authenticated, upload immediately to Google Drive
-    if (isAuthenticated && accessToken) {
-      await handleUploadToDrive(dataUrl, fileName, accessToken);
+    if (isDriveUploadConfigured()) {
+      await handleUploadToDrive(dataUrl, fileName);
     }
   };
 
@@ -226,23 +226,11 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
       const fileName = file.name;
       onChange(dataUrl, fileName);
 
-      // If authenticated, upload immediately to Google Drive
-      if (isAuthenticated && accessToken) {
-        await handleUploadToDrive(dataUrl, fileName, accessToken);
+      if (isDriveUploadConfigured()) {
+        await handleUploadToDrive(dataUrl, fileName);
       }
     };
     reader.readAsDataURL(file);
-  };
-
-  const handleConnectAndUpload = async () => {
-    try {
-      const res = await signIn();
-      if (res?.accessToken && valueUrl) {
-        await handleUploadToDrive(valueUrl, valueName || 'foto_prontuario.jpg', res.accessToken);
-      }
-    } catch (err: any) {
-      console.error('Falha ao conectar conta Google:', err);
-    }
   };
 
   const removePhoto = () => {
@@ -327,7 +315,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
                 
                 {/* Google Drive Status */}
                 {driveFileUrl ? (
-                  <div className="flex items-center gap-1.5 text-xs text-sky-700 mt-1 font-medium">
+                  <div className="flex items-center gap-1.5 text-xs text-sky-700 mt-1 font-medium flex-wrap">
                     <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" />
                     <span>Sincronizado na pasta do Google Drive</span>
                     <a
@@ -345,18 +333,18 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                     <span>Enviando para a pasta do Google Drive...</span>
                   </div>
-                ) : isAuthenticated ? (
+                ) : driveConfigured ? (
                   <button
                     type="button"
                     onClick={() => handleUploadToDrive(valueUrl, valueName)}
-                    className="inline-flex items-center gap-1 text-xs text-sky-700 hover:text-sky-900 font-semibold mt-1"
+                    className="inline-flex items-center gap-1 text-xs text-sky-700 hover:text-sky-900 font-semibold mt-1 cursor-pointer"
                   >
                     <CloudUpload className="w-3.5 h-3.5" />
                     Enviar agora para o Google Drive
                   </button>
                 ) : (
-                  <p className="text-xs text-slate-500 mt-1">
-                    Foto pronta. Conecte sua conta Google abaixo para arquivar na pasta do CISAM.
+                  <p className="text-xs text-amber-700 mt-1">
+                    Envio automático para o Drive aguardando configuração do Apps Script.
                   </p>
                 )}
               </div>
@@ -398,21 +386,6 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               >
                 Tentar novamente
               </button>
-            </div>
-          )}
-
-          {/* Sign in prompt if photo attached but not authenticated */}
-          {!isAuthenticated && !driveFileUrl && (
-            <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
-              <div className="text-xs text-slate-600">
-                <span className="font-medium text-slate-800">Deseja arquivar esta foto no Google Drive?</span>
-                <p className="text-[11px] text-slate-500">Conecte sua conta institucional para sincronizar com a pasta oficial.</p>
-              </div>
-              <GoogleSignInButton
-                onClick={handleConnectAndUpload}
-                label="Conectar e Salvar no Drive"
-                className="text-xs py-1.5 px-3 self-stretch sm:self-auto"
-              />
             </div>
           )}
         </div>
@@ -537,37 +510,19 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
         </div>
       )}
 
-      {/* Google Auth Status under Photo Area */}
-      {!isAuthenticated ? (
-        <div className="space-y-2">
-          <div className="p-3 bg-amber-50/80 rounded-xl border border-amber-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-amber-900 text-center sm:text-left">
-              <CloudUpload className="w-4 h-4 text-amber-700 shrink-0 hidden sm:block" />
-              <span>Conecte sua conta Google para que a foto seja enviada para a pasta oficial do Drive.</span>
-            </div>
-            <GoogleSignInButton
-              onClick={signIn}
-              label="Entrar com Google"
-              className="text-xs py-1.5 px-3 self-stretch sm:self-auto shrink-0"
-            />
-          </div>
-          {authError && (
-            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-2 text-xs text-rose-700">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{authError}</span>
-            </div>
-          )}
-        </div>
-      ) : (
+      {/* Automatic Drive Sync Status under Photo Area */}
+      {driveConfigured ? (
         <div className="px-3 py-2 bg-emerald-50/80 border border-emerald-200 rounded-lg flex items-center justify-between gap-2 text-xs text-emerald-800">
           <div className="flex items-center gap-2">
-            <Check className="w-3.5 h-3.5 text-emerald-600" />
-            <span>
-              Conectado ao Google: <strong>{user?.email || user?.displayName || 'Usuário CISAM'}</strong>
-            </span>
+            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>Envio direto para a pasta oficial do Google Drive ativo (sem necessidade de login).</span>
           </div>
-          <span className="text-[11px] text-emerald-700 font-medium">
-            Sincronização com o Drive ativada
+        </div>
+      ) : (
+        <div className="px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg flex items-center gap-2 text-xs text-amber-900">
+          <CloudUpload className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>
+            Envio automático sem login aguardando a URL do Google Apps Script (<code className="font-mono text-[11px]">VITE_DRIVE_UPLOAD_ENDPOINT</code>).
           </span>
         </div>
       )}

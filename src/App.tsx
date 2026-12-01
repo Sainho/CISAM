@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { AuthProvider } from './contexts/AuthContext';
 import { Header } from './components/Header';
 import { CisamForm } from './components/CisamForm';
 import { RecordsList } from './components/RecordsList';
@@ -63,8 +62,7 @@ export default function App() {
   };
 
   return (
-    <AuthProvider>
-      <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-sky-200">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-sky-200">
         {/* Top Header */}
         <Header
           currentTab={currentTab}
@@ -119,6 +117,5 @@ export default function App() {
           onRecordUpdated={handleRecordUpdated}
         />
       </div>
-    </AuthProvider>
   );
 }

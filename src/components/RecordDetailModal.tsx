@@ -11,7 +11,6 @@ import {
   AlertCircle 
 } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
-import { useAuth } from '../contexts/AuthContext';
 import { uploadPhotoToDrive, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 import { updateRecordDriveInfo } from '../utils/storage';
 
@@ -28,7 +27,6 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
   onUpdateStatus,
   onRecordUpdated,
 }) => {
-  const { user, accessToken, isAuthenticated, signIn } = useAuth();
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -44,22 +42,11 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
     setSyncError(null);
 
     try {
-      let token = accessToken;
-      if (!isAuthenticated || !token) {
-        const signResult = await signIn();
-        token = signResult?.accessToken || null;
-      }
-
-      if (!token) {
-        throw new Error('Conecte sua conta Google para enviar a foto ao Drive.');
-      }
-
       const driveResult = await uploadPhotoToDrive({
         dataUrl: record.fotoUrl,
         fileName: record.fotoNome || `cisam_${record.prontuario}.jpg`,
         patientName: record.paciente,
         protocolNumber: record.protocolNumber,
-        token,
       });
 
       updateRecordDriveInfo(record.id, driveResult.id, driveResult.webViewLink, CISAM_DRIVE_FOLDER_URL);

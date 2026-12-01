@@ -19,7 +19,6 @@ import { LocationOption, OccurrenceType, FormDataState, ProntuarioRecord } from 
 import { SUGGESTED_DOCUMENTS } from '../data/mockData';
 import { PhotoCapture } from './PhotoCapture';
 import { saveDraft, getDraft, clearDraft } from '../utils/storage';
-import { useAuth } from '../contexts/AuthContext';
 import { uploadPhotoToDrive, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 interface CisamFormProps {
@@ -66,7 +65,6 @@ const INITIAL_FORM: FormDataState = {
 };
 
 export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRecord }) => {
-  const { accessToken, isAuthenticated, signIn, authError } = useAuth();
   const [formData, setFormData] = useState<FormDataState>(() => {
     const draft = getDraft();
     return draft || INITIAL_FORM;
@@ -251,30 +249,14 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     let driveId = formData.driveFileId;
     let driveUrl = formData.driveFileUrl;
 
-    // Ensure photo is uploaded to Google Drive before finalizing
+    // Ensure photo is uploaded to Google Drive via Apps Script before finalizing
     if (formData.fotoUrl && !driveUrl) {
-      let activeToken = isAuthenticated ? accessToken : null;
-
-      if (!activeToken) {
-        const signResult = await signIn();
-        activeToken = signResult?.accessToken || null;
-      }
-
-      if (!activeToken) {
-        setIsSubmitting(false);
-        setSubmitDriveError(
-          'É necessário conectar sua conta Google para enviar a foto à pasta do Google Drive.'
-        );
-        return;
-      }
-
       try {
         const result = await uploadPhotoToDrive({
           dataUrl: formData.fotoUrl,
           fileName: formData.fotoNome || 'foto_prontuario.jpg',
           patientName: formData.paciente.trim(),
           protocolNumber: formData.prontuario.trim(),
-          token: activeToken,
         });
         driveId = result.id;
         driveUrl = result.webViewLink;
@@ -798,7 +780,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p className="font-semibold text-rose-950">A foto ainda não foi enviada para o Google Drive</p>
-                <p className="text-rose-800">{authError || submitDriveError}</p>
+                <p className="text-rose-800">{submitDriveError}</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
