@@ -1,5 +1,6 @@
 import { FormDataState, ProntuarioRecord } from '../types/form';
 import { INITIAL_RECORDS } from '../data/mockData';
+import { CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 const STORAGE_KEY = 'cisam_prontuario_records_v1';
 const DRAFT_KEY = 'cisam_prontuario_draft_v1';
@@ -64,7 +65,7 @@ export function updateRecordDriveInfo(
           ...r,
           driveFileId,
           driveFileUrl,
-          driveFolderUrl: driveFolderUrl || 'https://drive.google.com/drive/folders/1l21dal1-yRzT-JdwmyYzbh37APr21u8r',
+          driveFolderUrl: driveFolderUrl || CISAM_DRIVE_FOLDER_URL,
         }
       : r
   );

@@ -66,7 +66,7 @@ const INITIAL_FORM: FormDataState = {
 };
 
 export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRecord }) => {
-  const { accessToken, isAuthenticated } = useAuth();
+  const { accessToken, isAuthenticated, signIn, authError } = useAuth();
   const [formData, setFormData] = useState<FormDataState>(() => {
     const draft = getDraft();
     return draft || INITIAL_FORM;
@@ -76,6 +76,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
   const [hasDraftLoaded, setHasDraftLoaded] = useState(false);
   const [draftSavedTime, setDraftSavedTime] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitDriveError, setSubmitDriveError] = useState<string | null>(null);
 
   // Auto-save draft on changes
   useEffect(() => {
@@ -214,33 +215,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     return true;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!validate()) return;
-
-    setIsSubmitting(true);
-
-    let driveId = formData.driveFileId;
-    let driveUrl = formData.driveFileUrl;
-
-    // If authenticated and photo has not yet been uploaded to Google Drive, upload it now
-    if (formData.fotoUrl && !driveUrl && isAuthenticated && accessToken) {
-      try {
-        const result = await uploadPhotoToDrive({
-          dataUrl: formData.fotoUrl,
-          fileName: formData.fotoNome || 'foto_prontuario.jpg',
-          patientName: formData.paciente.trim(),
-          protocolNumber: formData.prontuario.trim(),
-          token: accessToken,
-        });
-        driveId = result.id;
-        driveUrl = result.webViewLink;
-      } catch (err: any) {
-        console.warn('Falha no upload para o Google Drive durante envio:', err);
-        // We still allow saving the record with local photo evidence, but alert the user
-      }
-    }
-
+  const finalizeRecord = (driveId?: string, driveUrl?: string) => {
     const saved = onSaveRecord({
       localizacao: formData.localizacao as LocationOption,
       descricaoLocalizacao: formData.localizacao === 'Outro local' ? formData.descricaoLocalizacao : undefined,
@@ -261,8 +236,59 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
 
     clearDraft();
     setFormData(INITIAL_FORM);
+    setSubmitDriveError(null);
     setIsSubmitting(false);
     onSubmitSuccess(saved);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validate()) return;
+
+    setIsSubmitting(true);
+    setSubmitDriveError(null);
+
+    let driveId = formData.driveFileId;
+    let driveUrl = formData.driveFileUrl;
+
+    // Ensure photo is uploaded to Google Drive before finalizing
+    if (formData.fotoUrl && !driveUrl) {
+      let activeToken = isAuthenticated ? accessToken : null;
+
+      if (!activeToken) {
+        const signResult = await signIn();
+        activeToken = signResult?.accessToken || null;
+      }
+
+      if (!activeToken) {
+        setIsSubmitting(false);
+        setSubmitDriveError(
+          'É necessário conectar sua conta Google para enviar a foto à pasta do Google Drive.'
+        );
+        return;
+      }
+
+      try {
+        const result = await uploadPhotoToDrive({
+          dataUrl: formData.fotoUrl,
+          fileName: formData.fotoNome || 'foto_prontuario.jpg',
+          patientName: formData.paciente.trim(),
+          protocolNumber: formData.prontuario.trim(),
+          token: activeToken,
+        });
+        driveId = result.id;
+        driveUrl = result.webViewLink;
+      } catch (err: any) {
+        console.error('Falha no upload para o Google Drive durante envio:', err);
+        setIsSubmitting(false);
+        setSubmitDriveError(
+          err?.message || 'Não foi possível enviar a foto para a pasta do Google Drive.'
+        );
+        return;
+      }
+    }
+
+    finalizeRecord(driveId, driveUrl);
   };
 
   return (
@@ -764,6 +790,35 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             )}
           </div>
         </div>
+
+        {/* Google Drive Sync Error Alert */}
+        {submitDriveError && (
+          <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 space-y-3 text-xs text-rose-900">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold text-rose-950">A foto ainda não foi enviada para o Google Drive</p>
+                <p className="text-rose-800">{authError || submitDriveError}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => finalizeRecord()}
+                className="px-3 py-1.5 text-xs font-medium text-rose-800 bg-white border border-rose-300 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
+              >
+                Salvar apenas neste dispositivo (sem Drive)
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors cursor-pointer"
+              >
+                Tentar enviar para o Drive novamente
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Footer Actions */}
         <div className="bg-slate-100/70 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3 border border-slate-200">

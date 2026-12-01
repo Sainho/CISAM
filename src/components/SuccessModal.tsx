@@ -111,15 +111,15 @@ export const SuccessModal: React.FC<SuccessModalProps> = ({
               </a>
             </div>
           ) : (
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900">
               <span className="text-[11px]">
-                Pasta oficial do CISAM configurada para arquivamento no Google Drive.
+                <strong>Atenção:</strong> o registro foi salvo localmente, mas a foto ainda não foi enviada para a pasta do Google Drive. Você pode sincronizá-la em &quot;Ver Registros&quot;.
               </span>
               <a
                 href={CISAM_DRIVE_FOLDER_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-900 shrink-0"
+                className="inline-flex items-center gap-1 font-semibold text-amber-800 hover:text-amber-950 shrink-0"
               >
                 <span>Abrir pasta</span>
                 <ExternalLink className="w-3 h-3" />

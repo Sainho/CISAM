@@ -14,6 +14,8 @@ interface AuthContextType {
   accessToken: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
   signIn: () => Promise<{ user: User; accessToken: string } | null>;
   signOut: () => Promise<void>;
   driveFolderId: string;
@@ -26,12 +28,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = initAuth(
       (currentUser, token) => {
         setUser(currentUser);
         setAccessToken(token);
+        setAuthError(null);
         setIsLoading(false);
       },
       () => {
@@ -48,6 +52,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const signIn = async () => {
     setIsLoading(true);
+    setAuthError(null);
     try {
       const result = await googleSignIn();
       if (result) {
@@ -57,6 +62,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return result;
       }
       return null;
+    } catch (err: any) {
+      setAuthError(err?.message || 'Erro ao conectar com a conta Google.');
+      return null;
     } finally {
       setIsLoading(false);
     }
@@ -64,6 +72,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const handleSignOut = async () => {
     setIsLoading(true);
+    setAuthError(null);
     try {
       await logout();
       setUser(null);
@@ -80,6 +89,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         accessToken,
         isLoading,
         isAuthenticated: !!user && !!accessToken,
+        authError,
+        clearAuthError: () => setAuthError(null),
         signIn,
         signOut: handleSignOut,
         driveFolderId: CISAM_DRIVE_FOLDER_ID,

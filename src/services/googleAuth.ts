@@ -14,12 +14,15 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0
 export const auth = getAuth(app);
 
 // Desired Google Workspace scopes
-export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+export const SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive',
+];
 
 const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));
 provider.setCustomParameters({
-  prompt: 'select_account',
+  prompt: 'select_account consent',
 });
 
 // Flag to indicate if we are in the middle of a sign-in flow.
@@ -59,7 +62,19 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
     console.error('Erro na autenticação com Google:', error);
-    throw error;
+    const code = error?.code || '';
+    if (code === 'auth/popup-blocked') {
+      throw new Error('O navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente.');
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Login com o Google cancelado antes da conclusão.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        `O domínio atual (${window.location.hostname}) não está autorizado no Firebase Authentication. Adicione este domínio em Domínios Autorizados ou acesse pelo link oficial do app.`
+      );
+    }
+    throw new Error(error?.message || 'Não foi possível conectar à conta Google.');
   } finally {
     isSigningIn = false;
   }

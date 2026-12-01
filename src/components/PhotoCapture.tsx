@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Camera, 
   Upload, 
@@ -10,7 +10,8 @@ import {
   ExternalLink, 
   FolderLock, 
   CloudUpload,
-  CheckCircle2
+  CheckCircle2,
+  Loader2
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { uploadPhotoToDrive, CISAM_DRIVE_FOLDER_ID, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
@@ -37,43 +38,125 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
   onChange,
   error,
 }) => {
-  const { user, accessToken, isAuthenticated, signIn } = useAuth();
+  const { user, accessToken, isAuthenticated, signIn, authError } = useAuth();
 
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isCameraReady, setIsCameraReady] = useState(false);
+  const [isStartingCamera, setIsStartingCamera] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isUploadingToDrive, setIsUploadingToDrive] = useState(false);
   const [driveUploadError, setDriveUploadError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  const startCamera = async () => {
-    setCameraError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+  // Attach MediaStream to <video> element AFTER it mounts in the DOM
+  useEffect(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!isCameraActive || !video || !stream) return;
+
+    video.srcObject = stream;
+
+    const handleLoadedMetadata = () => {
+      video
+        .play()
+        .then(() => setIsCameraReady(true))
+        .catch((err) => {
+          console.warn('Erro ao reproduzir vídeo da câmera:', err);
+          setCameraError('Não foi possível iniciar a visualização da câmera. Tente usar a câmera nativa do dispositivo.');
+        });
+    };
+
+    const handlePlaying = () => {
+      if (video.videoWidth > 0) {
+        setIsCameraReady(true);
       }
-      setIsCameraActive(true);
-    } catch (err: any) {
-      console.warn('Erro ao acessar câmera:', err);
-      setCameraError('Não foi possível acessar a câmera do dispositivo. Por favor, selecione uma foto do seu computador ou celular.');
-      setIsCameraActive(false);
+    };
+
+    video.addEventListener('loadedmetadata', handleLoadedMetadata);
+    video.addEventListener('playing', handlePlaying);
+
+    if (video.readyState >= 1) {
+      handleLoadedMetadata();
     }
-  };
+
+    return () => {
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      video.removeEventListener('playing', handlePlaying);
+    };
+  }, [isCameraActive]);
+
+  // Stop camera tracks when component unmounts
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
 
   const stopCamera = () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setIsCameraActive(false);
+    setIsCameraReady(false);
+  };
+
+  const startCamera = async () => {
+    setCameraError(null);
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError('Seu navegador não suporta acesso direto à câmera. Use a opção de câmera nativa ou selecione uma foto.');
+      return;
+    }
+
+    // Stop any previous stream before opening a new one
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+
+    setIsStartingCamera(true);
+    setIsCameraReady(false);
+
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Fallback for devices/browsers that reject resolution or facingMode constraints
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+
+      streamRef.current = stream;
+      setIsCameraActive(true);
+    } catch (err: any) {
+      console.warn('Erro ao acessar câmera:', err);
+      setCameraError('Não foi possível acessar a câmera do dispositivo. Tente abrir a câmera nativa ou enviar uma foto do dispositivo.');
+      setIsCameraActive(false);
+      setIsCameraReady(false);
+    } finally {
+      setIsStartingCamera(false);
+    }
   };
 
   const handleUploadToDrive = async (dataUrl: string, fileName: string, currentToken?: string | null) => {
@@ -102,13 +185,17 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
   };
 
   const takeSnapshot = async () => {
-    if (!videoRef.current) return;
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      setCameraError('Aguarde a imagem da câmera carregar antes de fotografar.');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = videoRef.current.videoWidth || 640;
-    canvas.height = videoRef.current.videoHeight || 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const safePatient = patientName ? patientName.trim().replace(/\s+/g, '_').slice(0, 15) : 'prontuario';
@@ -128,9 +215,10 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
     if (!file) return;
 
     if (file.size > 15 * 1024 * 1024) {
-      alert('O arquivo selecionado excede o limite máximo de 15 MB.');
+      setCameraError('O arquivo selecionado excede o limite máximo de 15 MB.');
       return;
     }
+    setCameraError(null);
 
     const reader = new FileReader();
     reader.onload = async () => {
@@ -199,11 +287,19 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
         </div>
       </div>
 
-      {/* File input (hidden) */}
+      {/* File inputs (hidden) */}
       <input
         ref={fileInputRef}
         type="file"
+        accept="image/*,application/pdf"
+        onChange={handleFileUpload}
+        className="hidden"
+      />
+      <input
+        ref={nativeCameraInputRef}
+        type="file"
         accept="image/*"
+        capture="environment"
         onChange={handleFileUpload}
         className="hidden"
       />
@@ -323,7 +419,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
       ) : isCameraActive ? (
         /* Camera Live View */
         <div className="border border-slate-800 rounded-xl p-3 bg-slate-900 text-white space-y-3 shadow-md">
-          <div className="relative aspect-video max-h-80 w-full rounded-lg overflow-hidden bg-black flex items-center justify-center">
+          <div className="relative aspect-[4/3] sm:aspect-video max-h-96 w-full rounded-lg overflow-hidden bg-black flex items-center justify-center">
             <video
               ref={videoRef}
               autoPlay
@@ -331,12 +427,18 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               muted
               className="w-full h-full object-contain"
             />
+            {!isCameraReady && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-slate-200 text-xs">
+                <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+                <span>Iniciando câmera...</span>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <span className="text-xs text-slate-300 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
-              Enquadre a folha ou rasura do prontuário
+              <span className={`w-2 h-2 rounded-full ${isCameraReady ? 'bg-rose-500 animate-pulse' : 'bg-amber-400'}`}></span>
+              {isCameraReady ? 'Enquadre a folha ou rasura do prontuário' : 'Aguardando vídeo da câmera...'}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -349,13 +451,30 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               <button
                 type="button"
                 onClick={takeSnapshot}
-                className="px-4 py-1.5 text-xs font-semibold text-slate-900 bg-emerald-400 hover:bg-emerald-300 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+                disabled={!isCameraReady}
+                className="px-4 py-1.5 text-xs font-semibold text-slate-900 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
               >
                 <Camera className="w-3.5 h-3.5" />
                 Fotografar
               </button>
             </div>
           </div>
+
+          {cameraError && (
+            <div className="text-xs text-amber-300 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800">
+              <span>{cameraError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  nativeCameraInputRef.current?.click();
+                }}
+                className="px-2.5 py-1 text-xs font-semibold text-slate-900 bg-white rounded-md cursor-pointer"
+              >
+                Usar câmera nativa
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         /* Default Upload / Camera Trigger Area */
@@ -386,17 +505,32 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               <button
                 type="button"
                 onClick={startCamera}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 rounded-lg shadow-xs transition-colors cursor-pointer"
+                disabled={isStartingCamera}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-70 rounded-lg shadow-xs transition-colors cursor-pointer"
               >
-                <Camera className="w-3.5 h-3.5 text-slate-200" />
-                Tirar foto com a câmera
+                {isStartingCamera ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-200" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-slate-200" />
+                )}
+                {isStartingCamera ? 'Abrindo câmera...' : 'Tirar foto com a câmera'}
               </button>
             </div>
 
             {cameraError && (
-              <div className="text-xs text-rose-600 flex items-center justify-center gap-1.5 pt-1">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{cameraError}</span>
+              <div className="text-xs text-rose-600 flex flex-col items-center justify-center gap-2 pt-1">
+                <div className="flex items-center justify-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{cameraError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => nativeCameraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Abrir câmera nativa do aparelho
+                </button>
               </div>
             )}
           </div>
@@ -405,16 +539,24 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
 
       {/* Google Auth Status under Photo Area */}
       {!isAuthenticated ? (
-        <div className="p-3 bg-slate-100/80 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-slate-600 text-center sm:text-left">
-            <CloudUpload className="w-4 h-4 text-sky-700 shrink-0 hidden sm:block" />
-            <span>Faça login com sua conta Google para salvar automaticamente na pasta do Drive.</span>
+        <div className="space-y-2">
+          <div className="p-3 bg-amber-50/80 rounded-xl border border-amber-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-amber-900 text-center sm:text-left">
+              <CloudUpload className="w-4 h-4 text-amber-700 shrink-0 hidden sm:block" />
+              <span>Conecte sua conta Google para que a foto seja enviada para a pasta oficial do Drive.</span>
+            </div>
+            <GoogleSignInButton
+              onClick={signIn}
+              label="Entrar com Google"
+              className="text-xs py-1.5 px-3 self-stretch sm:self-auto shrink-0"
+            />
           </div>
-          <GoogleSignInButton
-            onClick={signIn}
-            label="Entrar com Google"
-            className="text-xs py-1.5 px-3 self-stretch sm:self-auto shrink-0"
-          />
+          {authError && (
+            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-2 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{authError}</span>
+            </div>
+          )}
         </div>
       ) : (
         <div className="px-3 py-2 bg-emerald-50/80 border border-emerald-200 rounded-lg flex items-center justify-between gap-2 text-xs text-emerald-800">

@@ -1,6 +1,6 @@
 import { getAccessToken } from './googleAuth';
 
-export const CISAM_DRIVE_FOLDER_ID = '1l21dal1-yRzT-JdwmyYzbh37APr21u8r';
+export const CISAM_DRIVE_FOLDER_ID = '1LDHL1JPMdMY-5QXLfQbhV68cSfVqT4sHTvyAF0CTKXVEvXmu8p6mH3vr4Vb6fbJ0U8-YoNwr';
 export const CISAM_DRIVE_FOLDER_URL = `https://drive.google.com/drive/folders/${CISAM_DRIVE_FOLDER_ID}`;
 
 export interface DriveUploadResult {
@@ -15,21 +15,31 @@ export interface DriveUploadResult {
  * Converts a data: URI to a Blob
  */
 export function dataURItoBlob(dataURI: string): Blob {
-  // If already a standard URL, handle gracefully
   if (!dataURI.startsWith('data:')) {
     throw new Error('Formato de imagem inválido para envio');
   }
 
-  const parts = dataURI.split(',');
-  const mimeMatch = parts[0].match(/:(.*?);/);
-  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-  const byteString = atob(parts[1]);
-  const ab = new ArrayBuffer(byteString.length);
-  const ia = new Uint8Array(ab);
-  for (let i = 0; i < byteString.length; i++) {
-    ia[i] = byteString.charCodeAt(i);
+  const commaIndex = dataURI.indexOf(',');
+  if (commaIndex === -1) {
+    throw new Error('Dados da imagem corrompidos ou inválidos');
   }
-  return new Blob([ab], { type: mimeType });
+
+  const header = dataURI.slice(0, commaIndex);
+  const data = dataURI.slice(commaIndex + 1);
+  const mimeMatch = header.match(/data:([^;,]+)/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+  if (header.includes(';base64')) {
+    const byteString = atob(data);
+    const ab = new ArrayBuffer(byteString.length);
+    const ia = new Uint8Array(ab);
+    for (let i = 0; i < byteString.length; i++) {
+      ia[i] = byteString.charCodeAt(i);
+    }
+    return new Blob([ab], { type: mimeType });
+  }
+
+  return new Blob([decodeURIComponent(data)], { type: mimeType });
 }
 
 /**
@@ -51,9 +61,8 @@ export async function uploadPhotoToDrive(params: {
   const blob = dataURItoBlob(params.dataUrl);
   const boundary = '-------cisamdrive' + Math.random().toString(36).substring(2);
 
-  const cleanFileName = params.fileName.endsWith('.jpg') || params.fileName.endsWith('.png') || params.fileName.endsWith('.jpeg')
-    ? params.fileName
-    : `${params.fileName}.jpg`;
+  const hasKnownExt = /\.(jpg|jpeg|png|webp|gif|heic|heif|pdf|svg)$/i.test(params.fileName);
+  const cleanFileName = hasKnownExt ? params.fileName : `${params.fileName}.jpg`;
 
   const metadata = {
     name: cleanFileName,
@@ -78,7 +87,7 @@ export async function uploadPhotoToDrive(params: {
   ], { type: `multipart/related; boundary=${boundary}` });
 
   const response = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,webContentLink,thumbnailLink',
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,webContentLink,thumbnailLink',
     {
       method: 'POST',
       headers: {
@@ -131,7 +140,7 @@ export async function deleteDriveFile(fileId: string, fileName?: string): Promis
     throw new Error('Token de acesso do Google não disponível.');
   }
 
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true`, {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${token}`,
