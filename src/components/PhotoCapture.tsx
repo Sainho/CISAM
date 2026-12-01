@@ -1,43 +1,83 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Camera, 
-  Upload, 
-  X, 
-  Check, 
-  RefreshCw, 
-  AlertCircle, 
-  Image as ImageIcon, 
-  ExternalLink, 
-  FolderLock, 
-  CloudUpload,
-  CheckCircle2,
-  Loader2
-} from 'lucide-react';
 import {
-  uploadPhotoToDrive,
+  Camera,
+  Upload,
+  X,
+  Check,
+  AlertCircle,
+  Image as ImageIcon,
+  ExternalLink,
+  FolderLock,
+  CloudUpload,
+  Loader2,
+  Plus,
+  FileText,
+} from 'lucide-react';
+import { PhotoAttachment } from '../types/form';
+import {
+  buildProntuarioFileName,
   isDriveUploadConfigured,
   CISAM_DRIVE_FOLDER_ID,
   CISAM_DRIVE_FOLDER_URL,
 } from '../services/googleDrive';
 
 interface PhotoCaptureProps {
-  valueUrl: string;
-  valueName: string;
-  driveFileId?: string;
-  driveFileUrl?: string;
-  patientName?: string;
-  protocolNumber?: string;
-  onChange: (url: string, name: string, driveFileId?: string, driveFileUrl?: string) => void;
+  photos: PhotoAttachment[];
+  prontuario: string;
+  onChange: (photos: PhotoAttachment[]) => void;
   error?: string;
 }
 
+/**
+ * Reduz imagens muito grandes na hora da seleção para manter o rascunho leve e acelerar o envio final.
+ */
+async function compressImageIfNeeded(dataUrl: string, mimeType: string): Promise<string> {
+  if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml') {
+    return dataUrl;
+  }
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = dataUrl;
+    });
+
+    const MAX_DIM = 1600;
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+
+    if (w > MAX_DIM || h > MAX_DIM) {
+      const ratio = MAX_DIM / Math.max(w, h);
+      w = Math.round(w * ratio);
+      h = Math.round(h * ratio);
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return dataUrl;
+  }
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error(`Falha ao ler o arquivo ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
 export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
-  valueUrl,
-  valueName,
-  driveFileId,
-  driveFileUrl,
-  patientName,
-  protocolNumber,
+  photos,
+  prontuario,
   onChange,
   error,
 }) => {
@@ -47,8 +87,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [isStartingCamera, setIsStartingCamera] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [isUploadingToDrive, setIsUploadingToDrive] = useState(false);
-  const [driveUploadError, setDriveUploadError] = useState<string | null>(null);
+  const [captureFlash, setCaptureFlash] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -69,7 +108,9 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
         .then(() => setIsCameraReady(true))
         .catch((err) => {
           console.warn('Erro ao reproduzir vídeo da câmera:', err);
-          setCameraError('Não foi possível iniciar a visualização da câmera. Tente usar a câmera nativa do dispositivo.');
+          setCameraError(
+            'Não foi possível iniciar a visualização da câmera. Tente usar a câmera nativa do dispositivo.'
+          );
         });
     };
 
@@ -118,11 +159,12 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
     setCameraError(null);
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('Seu navegador não suporta acesso direto à câmera. Use a opção de câmera nativa ou selecione uma foto.');
+      setCameraError(
+        'Seu navegador não suporta acesso direto à câmera. Use a câmera nativa ou selecione fotos do dispositivo.'
+      );
       return;
     }
 
-    // Stop any previous stream before opening a new one
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -143,7 +185,6 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
           audio: false,
         });
       } catch {
-        // Fallback for devices/browsers that reject resolution or facingMode constraints
         stream = await navigator.mediaDevices.getUserMedia({
           video: true,
           audio: false,
@@ -154,7 +195,9 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
       setIsCameraActive(true);
     } catch (err: any) {
       console.warn('Erro ao acessar câmera:', err);
-      setCameraError('Não foi possível acessar a câmera do dispositivo. Tente abrir a câmera nativa ou enviar uma foto do dispositivo.');
+      setCameraError(
+        'Não foi possível acessar a câmera do dispositivo. Tente abrir a câmera nativa ou enviar fotos do dispositivo.'
+      );
       setIsCameraActive(false);
       setIsCameraReady(false);
     } finally {
@@ -162,83 +205,74 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
     }
   };
 
-  const handleUploadToDrive = async (dataUrl: string, fileName: string) => {
-    if (!isDriveUploadConfigured()) return;
-
-    setIsUploadingToDrive(true);
-    setDriveUploadError(null);
-
-    try {
-      const driveResult = await uploadPhotoToDrive({
-        dataUrl,
-        fileName,
-        patientName,
-        protocolNumber,
-      });
-
-      onChange(dataUrl, fileName, driveResult.id, driveResult.webViewLink);
-    } catch (err: any) {
-      console.error('Erro ao enviar foto para o Drive:', err);
-      setDriveUploadError(err.message || 'Falha ao sincronizar com o Google Drive');
-    } finally {
-      setIsUploadingToDrive(false);
-    }
-  };
-
-  const takeSnapshot = async () => {
+  const takeSnapshot = () => {
     const video = videoRef.current;
     if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
       setCameraError('Aguarde a imagem da câmera carregar antes de fotografar.');
       return;
     }
+
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const safePatient = patientName ? patientName.trim().replace(/\s+/g, '_').slice(0, 15) : 'prontuario';
-    const fileName = `cisam_${safePatient}_${timestamp}.jpg`;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
 
-    stopCamera();
-    onChange(dataUrl, fileName);
+    const newPhoto: PhotoAttachment = {
+      id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      url: dataUrl,
+      name: `foto_${photos.length + 1}.jpg`,
+    };
 
-    if (isDriveUploadConfigured()) {
-      await handleUploadToDrive(dataUrl, fileName);
-    }
+    // Apenas anexa ao formulário — o envio ao Drive acontece somente ao clicar em "Enviar Registro"
+    onChange([...photos, newPhoto]);
+
+    // Feedback visual rápido mantendo a câmera aberta para permitir tirar várias fotos em sequência
+    setCaptureFlash(true);
+    setTimeout(() => setCaptureFlash(false), 300);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selectedFiles = Array.from(e.target.files || []);
+    if (selectedFiles.length === 0) return;
 
-    if (file.size > 15 * 1024 * 1024) {
-      setCameraError('O arquivo selecionado excede o limite máximo de 15 MB.');
-      return;
-    }
     setCameraError(null);
+    const added: PhotoAttachment[] = [];
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
-      const fileName = file.name;
-      onChange(dataUrl, fileName);
-
-      if (isDriveUploadConfigured()) {
-        await handleUploadToDrive(dataUrl, fileName);
+    for (const file of selectedFiles) {
+      if (file.size > 15 * 1024 * 1024) {
+        setCameraError(`O arquivo "${file.name}" excede o limite máximo de 15 MB e foi ignorado.`);
+        continue;
       }
-    };
-    reader.readAsDataURL(file);
+
+      try {
+        const rawDataUrl = await readFileAsDataUrl(file);
+        const optimizedUrl = await compressImageIfNeeded(rawDataUrl, file.type);
+        added.push({
+          id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          url: optimizedUrl,
+          name: file.name,
+        });
+      } catch (err) {
+        console.warn('Erro ao ler arquivo:', err);
+        setCameraError(`Não foi possível ler o arquivo "${file.name}".`);
+      }
+    }
+
+    if (added.length > 0) {
+      // Apenas anexa localmente — o envio ao Drive acontece somente ao clicar em "Enviar Registro"
+      onChange([...photos, ...added]);
+    }
+
+    // Limpa o input para permitir selecionar novamente se necessário
+    e.target.value = '';
   };
 
-  const removePhoto = () => {
-    onChange('', '', undefined, undefined);
-    setDriveUploadError(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+  const removePhoto = (photoId: string) => {
+    onChange(photos.filter((p) => p.id !== photoId));
   };
 
   return (
@@ -257,7 +291,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               </span>
             </div>
             <p className="text-slate-600 mt-0.5">
-              As fotos enviadas são arquivadas na pasta corporativa de auditoria do CISAM.
+              Você pode anexar uma ou mais fotos. O envio ao Drive é feito ao clicar em <strong>Enviar Registro</strong>.
             </p>
           </div>
         </div>
@@ -280,6 +314,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
         ref={fileInputRef}
         type="file"
         accept="image/*,application/pdf"
+        multiple
         onChange={handleFileUpload}
         className="hidden"
       />
@@ -292,105 +327,8 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
         className="hidden"
       />
 
-      {/* If a photo has been uploaded/captured */}
-      {valueUrl ? (
-        <div className="border border-slate-200 bg-white rounded-xl p-3.5 sm:p-4 shadow-2xs transition-all space-y-3">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3.5 w-full sm:w-auto">
-              <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 shadow-2xs">
-                <img
-                  src={valueUrl}
-                  alt="Registro fotográfico anexado"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 mb-0.5">
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Foto capturada e anexada</span>
-                </div>
-                <p className="text-sm font-medium text-slate-900 truncate max-w-xs sm:max-w-md">
-                  {valueName || 'foto_prontuario.jpg'}
-                </p>
-                
-                {/* Google Drive Status */}
-                {driveFileUrl ? (
-                  <div className="flex items-center gap-1.5 text-xs text-sky-700 mt-1 font-medium flex-wrap">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Sincronizado na pasta do Google Drive</span>
-                    <a
-                      href={driveFileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-0.5 text-sky-800 underline hover:text-sky-950 font-semibold ml-1"
-                    >
-                      Abrir no Drive
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  </div>
-                ) : isUploadingToDrive ? (
-                  <div className="flex items-center gap-1.5 text-xs text-amber-700 mt-1">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Enviando para a pasta do Google Drive...</span>
-                  </div>
-                ) : driveConfigured ? (
-                  <button
-                    type="button"
-                    onClick={() => handleUploadToDrive(valueUrl, valueName)}
-                    className="inline-flex items-center gap-1 text-xs text-sky-700 hover:text-sky-900 font-semibold mt-1 cursor-pointer"
-                  >
-                    <CloudUpload className="w-3.5 h-3.5" />
-                    Enviar agora para o Google Drive
-                  </button>
-                ) : (
-                  <p className="text-xs text-amber-700 mt-1">
-                    Envio automático para o Drive aguardando configuração do Apps Script.
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 self-end sm:self-center">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-              >
-                Substituir
-              </button>
-              <button
-                type="button"
-                onClick={removePhoto}
-                className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                title="Remover foto"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Drive Upload Error alert with retry */}
-          {driveUploadError && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-start justify-between gap-2 text-xs text-rose-800">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">Erro ao salvar no Google Drive</p>
-                  <p className="text-rose-700 mt-0.5">{driveUploadError}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleUploadToDrive(valueUrl, valueName)}
-                className="px-2.5 py-1 bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 rounded-md font-semibold shrink-0 cursor-pointer"
-              >
-                Tentar novamente
-              </button>
-            </div>
-          )}
-        </div>
-      ) : isCameraActive ? (
-        /* Camera Live View */
+      {/* Camera Live View (can remain open to capture multiple photos in a row) */}
+      {isCameraActive && (
         <div className="border border-slate-800 rounded-xl p-3 bg-slate-900 text-white space-y-3 shadow-md">
           <div className="relative aspect-[4/3] sm:aspect-video max-h-96 w-full rounded-lg overflow-hidden bg-black flex items-center justify-center">
             <video
@@ -400,18 +338,28 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               muted
               className="w-full h-full object-contain"
             />
+            {captureFlash && (
+              <div className="absolute inset-0 bg-white/70 pointer-events-none transition-opacity" />
+            )}
             {!isCameraReady && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-slate-200 text-xs">
                 <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
                 <span>Iniciando câmera...</span>
               </div>
             )}
+            {photos.length > 0 && (
+              <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-md bg-slate-950/80 border border-slate-700 text-[11px] font-semibold text-emerald-300">
+                {photos.length} {photos.length === 1 ? 'foto anexada' : 'fotos anexadas'}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <span className="text-xs text-slate-300 flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${isCameraReady ? 'bg-rose-500 animate-pulse' : 'bg-amber-400'}`}></span>
-              {isCameraReady ? 'Enquadre a folha ou rasura do prontuário' : 'Aguardando vídeo da câmera...'}
+              {isCameraReady
+                ? 'Fotografe quantas folhas precisar e clique em Concluir'
+                : 'Aguardando vídeo da câmera...'}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -419,7 +367,7 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
                 onClick={stopCamera}
                 className="px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 rounded-lg transition-colors cursor-pointer"
               >
-                Cancelar
+                {photos.length > 0 ? 'Concluir' : 'Cancelar'}
               </button>
               <button
                 type="button"
@@ -449,7 +397,128 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
             </div>
           )}
         </div>
-      ) : (
+      )}
+
+      {/* Attached Photos List */}
+      {photos.length > 0 ? (
+        <div className="border border-slate-200 bg-white rounded-xl p-3.5 sm:p-4 shadow-2xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+              <Check className="w-3.5 h-3.5" />
+              <span>
+                {photos.length === 1
+                  ? '1 foto pronta para envio'
+                  : `${photos.length} fotos prontas para envio`}
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Nomeação automática pelo número do prontuário
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {photos.map((photo, index) => {
+              const targetFileName = buildProntuarioFileName(
+                prontuario,
+                index,
+                photos.length,
+                photo.name,
+                photo.url
+              );
+              const isPdf = photo.url.startsWith('data:application/pdf');
+
+              return (
+                <div
+                  key={photo.id}
+                  className="flex items-center gap-3 p-2.5 rounded-lg border border-slate-200 bg-slate-50/70"
+                >
+                  <div className="relative w-14 h-14 rounded-md overflow-hidden bg-slate-100 border border-slate-200 shrink-0 flex items-center justify-center">
+                    {isPdf ? (
+                      <FileText className="w-6 h-6 text-sky-700" />
+                    ) : (
+                      <img
+                        src={photo.url}
+                        alt={targetFileName}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 bg-slate-900/75 text-white text-[10px] font-mono rounded">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="text-xs font-mono font-semibold text-slate-900 truncate"
+                      title={targetFileName}
+                    >
+                      {targetFileName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {photo.driveFileUrl
+                        ? 'Já sincronizado no Drive'
+                        : 'Será enviada ao enviar o formulário'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => removePhoto(photo.id)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer shrink-0"
+                    title="Remover esta foto"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Add More Photos Actions */}
+          {!isCameraActive && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-lg transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-sky-600" />
+                Adicionar do dispositivo
+              </button>
+              <button
+                type="button"
+                onClick={startCamera}
+                disabled={isStartingCamera}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-70 rounded-lg transition-colors cursor-pointer"
+              >
+                {isStartingCamera ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-200" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-slate-200" />
+                )}
+                Tirar outra foto
+              </button>
+            </div>
+          )}
+
+          {cameraError && !isCameraActive && (
+            <div className="text-xs text-rose-600 flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{cameraError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => nativeCameraInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Câmera nativa
+              </button>
+            </div>
+          )}
+        </div>
+      ) : !isCameraActive ? (
         /* Default Upload / Camera Trigger Area */
         <div className="border-2 border-dashed border-slate-300 hover:border-sky-500 rounded-xl p-5 sm:p-6 bg-slate-50/50 hover:bg-sky-50/20 transition-all text-center">
           <div className="max-w-md mx-auto space-y-3">
@@ -459,10 +528,10 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
 
             <div>
               <p className="text-sm font-semibold text-slate-800">
-                Anexe a foto da inconsistência ou folha avulsa
+                Anexe uma ou mais fotos da inconsistência ou folha avulsa
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                Formatos aceitos: JPG, PNG, WEBP ou PDF (até 15 MB)
+                Formatos aceitos: JPG, PNG, WEBP ou PDF (até 15 MB por arquivo)
               </p>
             </div>
 
@@ -508,21 +577,25 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
             )}
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Automatic Drive Sync Status under Photo Area */}
       {driveConfigured ? (
         <div className="px-3 py-2 bg-emerald-50/80 border border-emerald-200 rounded-lg flex items-center justify-between gap-2 text-xs text-emerald-800">
           <div className="flex items-center gap-2">
             <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>Envio direto para a pasta oficial do Google Drive ativo (sem necessidade de login).</span>
+            <span>
+              As fotos anexadas serão enviadas para a pasta oficial do Google Drive somente ao clicar em{' '}
+              <strong>Enviar Registro</strong>.
+            </span>
           </div>
         </div>
       ) : (
         <div className="px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg flex items-center gap-2 text-xs text-amber-900">
           <CloudUpload className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
-            Envio automático sem login aguardando a URL do Google Apps Script (<code className="font-mono text-[11px]">VITE_DRIVE_UPLOAD_ENDPOINT</code>).
+            Envio automático sem login aguardando a URL do Google Apps Script (
+            <code className="font-mono text-[11px]">VITE_DRIVE_UPLOAD_ENDPOINT</code>).
           </span>
         </div>
       )}

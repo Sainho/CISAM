@@ -11,8 +11,8 @@ import {
   AlertCircle 
 } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
-import { uploadPhotoToDrive, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
-import { updateRecordDriveInfo } from '../utils/storage';
+import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
+import { getRecordPhotos, updateRecordPhotos } from '../utils/storage';
 
 interface RecordDetailModalProps {
   record: ProntuarioRecord | null;
@@ -36,26 +36,57 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
     window.print();
   };
 
+  const photos = getRecordPhotos(record);
+  const hasUnsyncedPhotos = photos.some((p) => !p.driveFileUrl);
+
   const handleSyncToDrive = async () => {
-    if (!record.fotoUrl) return;
+    if (photos.length === 0) return;
     setIsSyncingDrive(true);
     setSyncError(null);
 
+    const updatedPhotos = [...photos];
     try {
-      const driveResult = await uploadPhotoToDrive({
-        dataUrl: record.fotoUrl,
-        fileName: record.fotoNome || `cisam_${record.prontuario}.jpg`,
-        patientName: record.paciente,
-        protocolNumber: record.protocolNumber,
-      });
+      for (let i = 0; i < updatedPhotos.length; i++) {
+        const photo = updatedPhotos[i];
+        const targetFileName = buildProntuarioFileName(
+          record.prontuario,
+          i,
+          updatedPhotos.length,
+          photo.name,
+          photo.url
+        );
 
-      updateRecordDriveInfo(record.id, driveResult.id, driveResult.webViewLink, CISAM_DRIVE_FOLDER_URL);
+        if (photo.driveFileUrl) {
+          updatedPhotos[i] = { ...photo, name: targetFileName };
+          continue;
+        }
 
-      if (onRecordUpdated) {
-        onRecordUpdated({
-          ...record,
+        const driveResult = await uploadPhotoToDrive({
+          dataUrl: photo.url,
+          fileName: targetFileName,
+          patientName: record.paciente,
+          protocolNumber: record.prontuario,
+        });
+
+        updatedPhotos[i] = {
+          ...photo,
+          name: driveResult.name || targetFileName,
           driveFileId: driveResult.id,
           driveFileUrl: driveResult.webViewLink,
+        };
+      }
+
+      updateRecordPhotos(record.id, updatedPhotos, CISAM_DRIVE_FOLDER_URL);
+
+      if (onRecordUpdated) {
+        const first = updatedPhotos[0];
+        onRecordUpdated({
+          ...record,
+          fotos: updatedPhotos,
+          fotoUrl: first?.url || record.fotoUrl,
+          fotoNome: first?.name || record.fotoNome,
+          driveFileId: first?.driveFileId || record.driveFileId,
+          driveFileUrl: first?.driveFileUrl || record.driveFileUrl,
           driveFolderUrl: CISAM_DRIVE_FOLDER_URL,
         });
       }
@@ -204,52 +235,44 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
           </div>
 
           {/* Section 3: Registro Fotográfico / Evidência & Google Drive */}
-          {record.fotoUrl && (
+          {photos.length > 0 && (
             <div className="border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
                 <h4 className="text-xs uppercase tracking-wider font-semibold text-slate-500">
-                  3. Registro Fotográfico / Evidência Visual
+                  3. Registro Fotográfico / Evidência Visual ({photos.length})
                 </h4>
-                <span className="text-xs text-slate-400 truncate max-w-xs">
-                  {record.fotoNome}
-                </span>
+                <a
+                  href={CISAM_DRIVE_FOLDER_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs text-sky-700 hover:text-sky-900 inline-flex items-center gap-1 print:hidden"
+                >
+                  <span>Pasta Oficial</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
 
               {/* Google Drive Status Bar */}
               <div className="print:hidden">
-                {record.driveFileUrl ? (
+                {!hasUnsyncedPhotos ? (
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs">
                     <div className="flex items-center gap-2 text-sky-950 font-medium">
                       <FolderLock className="w-4 h-4 text-sky-700 shrink-0" />
-                      <span>Salvo na pasta corporativa do Google Drive (CISAM)</span>
-                    </div>
-                    <div className="flex items-center gap-2 self-end sm:self-auto">
-                      <a
-                        href={record.driveFileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950 bg-white border border-sky-300 px-2.5 py-1.5 rounded-lg shadow-2xs hover:bg-sky-50 transition-colors"
-                      >
-                        <span>Abrir Foto no Drive</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                      <a
-                        href={CISAM_DRIVE_FOLDER_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 px-2 py-1.5"
-                      >
-                        <span>Pasta Oficial</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                      <span>
+                        {photos.length === 1
+                          ? 'Foto salva na pasta corporativa do Google Drive (CISAM)'
+                          : `Todas as ${photos.length} fotos salvas na pasta corporativa do Google Drive (CISAM)`}
+                      </span>
                     </div>
                   </div>
                 ) : (
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs">
                     <div className="text-slate-600">
-                      <span className="font-semibold text-slate-800">Foto armazenada apenas localmente</span>
+                      <span className="font-semibold text-slate-800">
+                        Há {photos.filter((p) => !p.driveFileUrl).length} foto(s) armazenada(s) apenas localmente
+                      </span>
                       <p className="text-[11px] text-slate-500">
-                        Envie este anexo diretamente para a pasta oficial do CISAM no Google Drive.
+                        Envie os anexos diretamente para a pasta oficial do CISAM no Google Drive.
                       </p>
                     </div>
                     <button
@@ -281,13 +304,38 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                 )}
               </div>
 
-              {/* Photo Display */}
-              <div className="max-h-72 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center p-1">
-                <img
-                  src={record.fotoUrl}
-                  alt="Evidência do Prontuário"
-                  className="max-h-64 max-w-full object-contain rounded-md"
-                />
+              {/* Photos Gallery */}
+              <div className={`grid gap-3 ${photos.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                {photos.map((photo, index) => (
+                  <div
+                    key={photo.id || index}
+                    className="rounded-lg overflow-hidden bg-slate-50 border border-slate-200 flex flex-col"
+                  >
+                    <div className="px-2.5 py-1.5 bg-white border-b border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono font-semibold text-slate-700 truncate">
+                        {photo.name}
+                      </span>
+                      {photo.driveFileUrl && (
+                        <a
+                          href={photo.driveFileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 font-semibold text-sky-700 hover:text-sky-900 shrink-0 print:hidden"
+                        >
+                          <span>Drive</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      )}
+                    </div>
+                    <div className="max-h-72 bg-slate-100 flex items-center justify-center p-1">
+                      <img
+                        src={photo.url}
+                        alt={photo.name}
+                        className="max-h-64 max-w-full object-contain rounded-md"
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

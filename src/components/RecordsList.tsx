@@ -15,7 +15,7 @@ import {
   FolderLock
 } from 'lucide-react';
 import { ProntuarioRecord, LocationOption, OccurrenceType } from '../types/form';
-import { exportRecordsToCSV } from '../utils/storage';
+import { exportRecordsToCSV, getRecordPhotos } from '../utils/storage';
 import { CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 interface RecordsListProps {
@@ -283,28 +283,42 @@ export const RecordsList: React.FC<RecordsListProps> = ({
 
                       {/* Google Drive Status column */}
                       <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
-                        {r.driveFileUrl ? (
-                          <a
-                            href={r.driveFileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-md transition-colors"
-                            title="Ver foto no Google Drive"
-                          >
-                            <FolderLock className="w-3 h-3 text-sky-600" />
-                            <span>No Drive</span>
-                            <ExternalLink className="w-2.5 h-2.5" />
-                          </a>
-                        ) : r.fotoUrl ? (
-                          <span
-                            className="text-[10px] text-slate-400 block cursor-help"
-                            title="Foto salva localmente. Abra os detalhes para enviar ao Google Drive."
-                          >
-                            Local
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-300">-</span>
-                        )}
+                        {(() => {
+                          const photos = getRecordPhotos(r);
+                          const syncedPhotos = photos.filter((p) => p.driveFileUrl);
+                          if (syncedPhotos.length > 0) {
+                            return (
+                              <a
+                                href={syncedPhotos[0].driveFileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-md transition-colors"
+                                title={
+                                  syncedPhotos.length === 1
+                                    ? 'Ver foto no Google Drive'
+                                    : `${syncedPhotos.length} fotos no Google Drive`
+                                }
+                              >
+                                <FolderLock className="w-3 h-3 text-sky-600" />
+                                <span>
+                                  {syncedPhotos.length === 1 ? 'No Drive' : `${syncedPhotos.length} no Drive`}
+                                </span>
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                            );
+                          }
+                          if (photos.length > 0) {
+                            return (
+                              <span
+                                className="text-[10px] text-slate-400 block cursor-help"
+                                title="Fotos salvas localmente. Abra os detalhes para enviar ao Google Drive."
+                              >
+                                Local ({photos.length})
+                              </span>
+                            );
+                          }
+                          return <span className="text-[11px] text-slate-300">-</span>;
+                        })()}
                       </td>
 
                       <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>

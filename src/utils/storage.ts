@@ -1,6 +1,24 @@
-import { FormDataState, ProntuarioRecord } from '../types/form';
+import { FormDataState, PhotoAttachment, ProntuarioRecord } from '../types/form';
 import { INITIAL_RECORDS } from '../data/mockData';
 import { CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
+
+export function getRecordPhotos(record: ProntuarioRecord): PhotoAttachment[] {
+  if (record.fotos && record.fotos.length > 0) {
+    return record.fotos;
+  }
+  if (record.fotoUrl) {
+    return [
+      {
+        id: 'legacy-1',
+        url: record.fotoUrl,
+        name: record.fotoNome || 'foto_prontuario.jpg',
+        driveFileId: record.driveFileId,
+        driveFileUrl: record.driveFileUrl,
+      },
+    ];
+  }
+  return [];
+}
 
 const STORAGE_KEY = 'cisam_prontuario_records_v1';
 const DRAFT_KEY = 'cisam_prontuario_draft_v1';
@@ -48,6 +66,34 @@ export function updateRecordStatus(id: string, status: ProntuarioRecord['status'
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   } catch (e) {
     console.error('Falha ao atualizar no localStorage', e);
+  }
+  return updated;
+}
+
+export function updateRecordPhotos(
+  id: string,
+  fotos: PhotoAttachment[],
+  driveFolderUrl?: string
+): ProntuarioRecord[] {
+  const records = getRecords();
+  const firstPhoto = fotos[0];
+  const updated = records.map((r) =>
+    r.id === id
+      ? {
+          ...r,
+          fotos,
+          fotoUrl: firstPhoto?.url || r.fotoUrl,
+          fotoNome: firstPhoto?.name || r.fotoNome,
+          driveFileId: firstPhoto?.driveFileId || r.driveFileId,
+          driveFileUrl: firstPhoto?.driveFileUrl || r.driveFileUrl,
+          driveFolderUrl: driveFolderUrl || CISAM_DRIVE_FOLDER_URL,
+        }
+      : r
+  );
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  } catch (e) {
+    console.error('Falha ao atualizar fotos do registro no localStorage', e);
   }
   return updated;
 }
@@ -136,21 +182,29 @@ export function exportRecordsToCSV(records: ProntuarioRecord[]): void {
     return `"${text}"`;
   };
 
-  const rows = records.map((r) => [
-    escapeField(r.protocolNumber),
-    escapeField(new Date(r.createdAt).toLocaleString('pt-BR')),
-    escapeField(r.localizacao),
-    escapeField(r.descricaoLocalizacao || '-'),
-    escapeField(r.paciente),
-    escapeField(r.prontuario),
-    escapeField(r.tipoDocumento),
-    escapeField(r.tipoOcorrencia),
-    escapeField(r.tipoOcorrenciaOutro || '-'),
-    escapeField(r.descricao || '-'),
-    escapeField(r.dataIdentificacao),
-    escapeField(r.status || 'Pendente'),
-    escapeField(r.driveFileUrl || '-'),
-  ]);
+  const rows = records.map((r) => {
+    const photos = getRecordPhotos(r);
+    const driveLinks = photos
+      .map((p) => p.driveFileUrl)
+      .filter(Boolean)
+      .join(' | ');
+
+    return [
+      escapeField(r.protocolNumber),
+      escapeField(new Date(r.createdAt).toLocaleString('pt-BR')),
+      escapeField(r.localizacao),
+      escapeField(r.descricaoLocalizacao || '-'),
+      escapeField(r.paciente),
+      escapeField(r.prontuario),
+      escapeField(r.tipoDocumento),
+      escapeField(r.tipoOcorrencia),
+      escapeField(r.tipoOcorrenciaOutro || '-'),
+      escapeField(r.descricao || '-'),
+      escapeField(r.dataIdentificacao),
+      escapeField(r.status || 'Pendente'),
+      escapeField(driveLinks || r.driveFileUrl || '-'),
+    ];
+  });
 
   const csvContent = '\uFEFF' + [headers.join(';'), ...rows.map((row) => row.join(';'))].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

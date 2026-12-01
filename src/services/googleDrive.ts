@@ -24,6 +24,36 @@ export interface DriveUploadResult {
 }
 
 /**
+ * Gera o nome padronizado do arquivo com base no número do prontuário:
+ * - 1 foto: <prontuario>.<ext> (ex.: 90335242.jpg)
+ * - 2+ fotos: <prontuario>_01.<ext>, <prontuario>_02.<ext>, ...
+ */
+export function buildProntuarioFileName(
+  prontuario: string,
+  index: number,
+  total: number,
+  originalName?: string,
+  dataUrl?: string
+): string {
+  const sanitizedProntuario = prontuario
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '_');
+
+  const base = sanitizedProntuario || 'prontuario';
+  const suffix = total > 1 ? `_${String(index + 1).padStart(2, '0')}` : '';
+
+  let ext = 'jpg';
+  if (dataUrl?.startsWith('data:application/pdf') || /\.pdf$/i.test(originalName || '')) {
+    ext = 'pdf';
+  } else if (dataUrl?.startsWith('data:image/svg+xml') || /\.svg$/i.test(originalName || '')) {
+    ext = 'svg';
+  }
+
+  return `${base}${suffix}.${ext}`;
+}
+
+/**
  * Redimensiona imagens muito grandes do celular para acelerar o envio mantendo legibilidade de prontuários.
  */
 async function optimizeImageDataUrl(dataUrl: string): Promise<{ base64Data: string; mimeType: string }> {

@@ -15,11 +15,11 @@ import {
   Loader2,
   FolderLock
 } from 'lucide-react';
-import { LocationOption, OccurrenceType, FormDataState, ProntuarioRecord } from '../types/form';
+import { LocationOption, OccurrenceType, FormDataState, PhotoAttachment, ProntuarioRecord } from '../types/form';
 import { SUGGESTED_DOCUMENTS } from '../data/mockData';
 import { PhotoCapture } from './PhotoCapture';
 import { saveDraft, getDraft, clearDraft } from '../utils/storage';
-import { uploadPhotoToDrive, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
+import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 interface CisamFormProps {
   onSubmitSuccess: (record: ProntuarioRecord) => void;
@@ -57,23 +57,39 @@ const INITIAL_FORM: FormDataState = {
   tipoOcorrencia: '',
   tipoOcorrenciaOutro: '',
   descricao: '',
-  fotoUrl: '',
-  fotoNome: '',
-  driveFileId: '',
-  driveFileUrl: '',
+  fotos: [],
   dataIdentificacao: new Date().toISOString().split('T')[0],
 };
 
+function normalizeDraft(draft: FormDataState | null): FormDataState {
+  if (!draft) return INITIAL_FORM;
+  if (Array.isArray(draft.fotos)) return draft;
+  const migratedFotos: PhotoAttachment[] = draft.fotoUrl
+    ? [
+        {
+          id: 'draft-legacy-1',
+          url: draft.fotoUrl,
+          name: draft.fotoNome || 'foto_prontuario.jpg',
+          driveFileId: draft.driveFileId || undefined,
+          driveFileUrl: draft.driveFileUrl || undefined,
+        },
+      ]
+    : [];
+  return {
+    ...INITIAL_FORM,
+    ...draft,
+    fotos: migratedFotos,
+  };
+}
+
 export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRecord }) => {
-  const [formData, setFormData] = useState<FormDataState>(() => {
-    const draft = getDraft();
-    return draft || INITIAL_FORM;
-  });
+  const [formData, setFormData] = useState<FormDataState>(() => normalizeDraft(getDraft()));
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [hasDraftLoaded, setHasDraftLoaded] = useState(false);
   const [draftSavedTime, setDraftSavedTime] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
   const [submitDriveError, setSubmitDriveError] = useState<string | null>(null);
 
   // Auto-save draft on changes
@@ -120,6 +136,9 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
   };
 
   const handleFillDemo = () => {
+    const demoSvg =
+      'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="%23f1f5f9"/><rect x="40" y="40" width="520" height="320" fill="%23ffffff" stroke="%23cbd5e1" stroke-width="2"/><text x="60" y="80" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230284c7">CISAM - Partograma Obstétrico</text><line x1="60" y1="140" x2="300" y2="140" stroke="%23ef4444" stroke-width="4"/><text x="320" y="145" font-family="sans-serif" font-size="14" fill="%23dc2626">← Rasura detectada</text><text x="60" y="200" font-family="sans-serif" font-size="14" fill="%2364748b">Prontuário: 489230 | Paciente: Mariana Ribeiro</text><rect x="60" y="240" width="200" height="40" fill="%23e2e8f0" rx="4"/></svg>';
+
     const demo: FormDataState = {
       localizacao: 'Sala de Parto',
       descricaoLocalizacao: '',
@@ -129,8 +148,13 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
       tipoOcorrencia: 'Rasura',
       tipoOcorrenciaOutro: '',
       descricao: 'Rasura visível no traçado das contrações uterinas às 10h30, sem correção identificada com carimbo e assinatura.',
-      fotoUrl: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="%23f1f5f9"/><rect x="40" y="40" width="520" height="320" fill="%23ffffff" stroke="%23cbd5e1" stroke-width="2"/><text x="60" y="80" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230284c7">CISAM - Partograma Obstétrico</text><line x1="60" y1="140" x2="300" y2="140" stroke="%23ef4444" stroke-width="4"/><text x="320" y="145" font-family="sans-serif" font-size="14" fill="%23dc2626">← Rasura detectada</text><text x="60" y="200" font-family="sans-serif" font-size="14" fill="%2364748b">Prontuário: 489230 | Paciente: Mariana Ribeiro</text><rect x="60" y="240" width="200" height="40" fill="%23e2e8f0" rx="4"/></svg>',
-      fotoNome: 'evidencia_partograma_rasura.jpg',
+      fotos: [
+        {
+          id: 'demo-photo-1',
+          url: demoSvg,
+          name: '489230.svg',
+        },
+      ],
       dataIdentificacao: new Date().toISOString().split('T')[0],
     };
     setFormData(demo);
@@ -190,8 +214,8 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
       newErrors.descricao = 'Descreva detalhadamente o erro ou inconsistência detectado.';
     }
 
-    if (!formData.fotoUrl) {
-      newErrors.foto = 'É obrigatório anexar uma foto ou documento da inconsistência para a auditoria.';
+    if (formData.fotos.length === 0) {
+      newErrors.foto = 'É obrigatório anexar pelo menos uma foto ou documento da inconsistência para a auditoria.';
     }
 
     if (!formData.dataIdentificacao) {
@@ -213,7 +237,19 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     return true;
   };
 
-  const finalizeRecord = (driveId?: string, driveUrl?: string) => {
+  const finalizeRecord = (finalPhotos: PhotoAttachment[]) => {
+    const namedPhotos = finalPhotos.map((photo, index) => ({
+      ...photo,
+      name: buildProntuarioFileName(
+        formData.prontuario,
+        index,
+        finalPhotos.length,
+        photo.name,
+        photo.url
+      ),
+    }));
+    const firstPhoto = namedPhotos[0];
+
     const saved = onSaveRecord({
       localizacao: formData.localizacao as LocationOption,
       descricaoLocalizacao: formData.localizacao === 'Outro local' ? formData.descricaoLocalizacao : undefined,
@@ -223,10 +259,11 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
       tipoOcorrencia: formData.tipoOcorrencia as OccurrenceType,
       tipoOcorrenciaOutro: formData.tipoOcorrencia === 'Outro' ? formData.tipoOcorrenciaOutro.trim() : undefined,
       descricao: formData.descricao.trim() || undefined,
-      fotoUrl: formData.fotoUrl,
-      fotoNome: formData.fotoNome,
-      driveFileId: driveId || undefined,
-      driveFileUrl: driveUrl || undefined,
+      fotos: namedPhotos,
+      fotoUrl: firstPhoto?.url,
+      fotoNome: firstPhoto?.name,
+      driveFileId: firstPhoto?.driveFileId,
+      driveFileUrl: firstPhoto?.driveFileUrl,
       driveFolderUrl: CISAM_DRIVE_FOLDER_URL,
       dataIdentificacao: formData.dataIdentificacao,
       status: 'Pendente',
@@ -235,6 +272,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     clearDraft();
     setFormData(INITIAL_FORM);
     setSubmitDriveError(null);
+    setUploadProgressText(null);
     setIsSubmitting(false);
     onSubmitSuccess(saved);
   };
@@ -246,31 +284,57 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     setIsSubmitting(true);
     setSubmitDriveError(null);
 
-    let driveId = formData.driveFileId;
-    let driveUrl = formData.driveFileUrl;
+    const total = formData.fotos.length;
+    const updatedPhotos: PhotoAttachment[] = [...formData.fotos];
 
-    // Ensure photo is uploaded to Google Drive via Apps Script before finalizing
-    if (formData.fotoUrl && !driveUrl) {
-      try {
+    try {
+      for (let i = 0; i < total; i++) {
+        const photo = updatedPhotos[i];
+        const targetFileName = buildProntuarioFileName(
+          formData.prontuario,
+          i,
+          total,
+          photo.name,
+          photo.url
+        );
+
+        // Pula fotos já enviadas numa tentativa anterior
+        if (photo.driveFileUrl) {
+          updatedPhotos[i] = { ...photo, name: targetFileName };
+          continue;
+        }
+
+        setUploadProgressText(
+          total > 1 ? `Enviando foto ${i + 1} de ${total}...` : 'Enviando foto ao Drive...'
+        );
+
         const result = await uploadPhotoToDrive({
-          dataUrl: formData.fotoUrl,
-          fileName: formData.fotoNome || 'foto_prontuario.jpg',
+          dataUrl: photo.url,
+          fileName: targetFileName,
           patientName: formData.paciente.trim(),
           protocolNumber: formData.prontuario.trim(),
         });
-        driveId = result.id;
-        driveUrl = result.webViewLink;
-      } catch (err: any) {
-        console.error('Falha no upload para o Google Drive durante envio:', err);
-        setIsSubmitting(false);
-        setSubmitDriveError(
-          err?.message || 'Não foi possível enviar a foto para a pasta do Google Drive.'
-        );
-        return;
+
+        updatedPhotos[i] = {
+          ...photo,
+          name: result.name || targetFileName,
+          driveFileId: result.id,
+          driveFileUrl: result.webViewLink,
+        };
       }
+    } catch (err: any) {
+      console.error('Falha no upload para o Google Drive durante envio:', err);
+      // Mantém no estado as fotos que já foram enviadas para evitar duplicidade ao tentar novamente
+      setFormData((prev) => ({ ...prev, fotos: updatedPhotos }));
+      setIsSubmitting(false);
+      setUploadProgressText(null);
+      setSubmitDriveError(
+        err?.message || 'Não foi possível enviar as fotos para a pasta do Google Drive.'
+      );
+      return;
     }
 
-    finalizeRecord(driveId, driveUrl);
+    finalizeRecord(updatedPhotos);
   };
 
   return (
@@ -699,25 +763,27 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
           <div id="field-foto" className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="block text-sm font-medium text-slate-900">
-                8. Foto do erro ou inconsistência <span className="text-rose-600">*</span>
+                8. Fotos do erro ou inconsistência <span className="text-rose-600">*</span>
               </label>
               <span className="text-xs text-slate-400 font-normal">
-                Arquivos enviados:
+                {formData.fotos.length === 0
+                  ? 'Nenhum arquivo anexado'
+                  : `${formData.fotos.length} ${formData.fotos.length === 1 ? 'arquivo' : 'arquivos'}`}
               </span>
             </div>
 
             <PhotoCapture
-              valueUrl={formData.fotoUrl}
-              valueName={formData.fotoNome}
-              driveFileId={formData.driveFileId}
-              driveFileUrl={formData.driveFileUrl}
-              patientName={formData.paciente}
-              protocolNumber={formData.prontuario}
-              onChange={(url, name, driveFileId, driveFileUrl) => {
-                handleChange('fotoUrl', url);
-                handleChange('fotoNome', name);
-                handleChange('driveFileId', driveFileId || '');
-                handleChange('driveFileUrl', driveFileUrl || '');
+              photos={formData.fotos}
+              prontuario={formData.prontuario}
+              onChange={(nextFotos) => {
+                handleChange('fotos', nextFotos);
+                if (errors.foto && nextFotos.length > 0) {
+                  setErrors((prev) => {
+                    const updated = { ...prev };
+                    delete updated.foto;
+                    return updated;
+                  });
+                }
               }}
               error={errors.foto}
             />
@@ -786,7 +852,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => finalizeRecord()}
+                onClick={() => finalizeRecord(formData.fotos)}
                 className="px-3 py-1.5 text-xs font-medium text-rose-800 bg-white border border-rose-300 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
               >
                 Salvar apenas neste dispositivo (sem Drive)
@@ -821,12 +887,12 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2.5 text-sm font-semibold text-white bg-sky-700 hover:bg-sky-800 active:bg-sky-900 disabled:opacity-70 disabled:cursor-not-allowed rounded-lg shadow-sm flex items-center justify-center gap-2 transition-colors min-w-[170px] cursor-pointer"
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-sky-700 hover:bg-sky-800 active:bg-sky-900 disabled:opacity-70 disabled:cursor-not-allowed rounded-lg shadow-sm flex items-center justify-center gap-2 transition-colors min-w-[180px] cursor-pointer"
             >
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Sincronizando...</span>
+                  <span>{uploadProgressText || 'Enviando...'}</span>
                 </>
               ) : (
                 <>

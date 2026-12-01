@@ -94,38 +94,71 @@ export const SuccessModal: React.FC<SuccessModalProps> = ({
           </div>
 
           {/* Google Drive Photo Notice */}
-          {record.driveFileUrl ? (
-            <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-sky-950 font-medium">
-                <FolderLock className="w-4 h-4 text-sky-700 shrink-0" />
-                <span>Foto armazenada na pasta oficial do Google Drive</span>
+          {(() => {
+            const photos = record.fotos && record.fotos.length > 0
+              ? record.fotos
+              : record.fotoUrl
+              ? [{ id: 'legacy-1', url: record.fotoUrl, name: record.fotoNome || 'foto.jpg', driveFileUrl: record.driveFileUrl }]
+              : [];
+            const uploadedPhotos = photos.filter((p) => p.driveFileUrl);
+
+            if (uploadedPhotos.length > 0) {
+              return (
+                <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sky-950 font-medium">
+                      <FolderLock className="w-4 h-4 text-sky-700 shrink-0" />
+                      <span>
+                        {uploadedPhotos.length === 1
+                          ? 'Foto armazenada na pasta oficial do Google Drive'
+                          : `${uploadedPhotos.length} fotos armazenadas na pasta oficial do Google Drive`}
+                      </span>
+                    </div>
+                    <a
+                      href={CISAM_DRIVE_FOLDER_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950 shrink-0"
+                    >
+                      <span>Pasta</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {uploadedPhotos.map((photo) => (
+                      <a
+                        key={photo.id}
+                        href={photo.driveFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-sky-800 hover:text-sky-950 bg-white border border-sky-300 px-2 py-0.5 rounded-md shadow-2xs hover:bg-sky-100"
+                      >
+                        <span>{photo.name}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span className="text-[11px]">
+                  <strong>Atenção:</strong> o registro foi salvo localmente, mas as fotos ainda não foram enviadas para a pasta do Google Drive. Você pode sincronizá-las em &quot;Ver Registros&quot;.
+                </span>
+                <a
+                  href={CISAM_DRIVE_FOLDER_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-amber-800 hover:text-amber-950 shrink-0"
+                >
+                  <span>Abrir pasta</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
-              <a
-                href={record.driveFileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950 bg-white border border-sky-300 px-2.5 py-1 rounded-md shadow-2xs hover:bg-sky-100"
-              >
-                <span>Ver no Drive</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-          ) : (
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900">
-              <span className="text-[11px]">
-                <strong>Atenção:</strong> o registro foi salvo localmente, mas a foto ainda não foi enviada para a pasta do Google Drive. Você pode sincronizá-la em &quot;Ver Registros&quot;.
-              </span>
-              <a
-                href={CISAM_DRIVE_FOLDER_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-amber-800 hover:text-amber-950 shrink-0"
-              >
-                <span>Abrir pasta</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-          )}
+            );
+          })()}
 
           <p className="text-xs text-slate-500 text-center leading-relaxed">
             O prontuário foi sinalizado para a Comissão de Revisão de Prontuários (CRP) e chefia do setor responsável.

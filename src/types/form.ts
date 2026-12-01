@@ -18,6 +18,14 @@ export type OccurrenceType =
   | 'DNV amarela'
   | 'Outro';
 
+export interface PhotoAttachment {
+  id: string;
+  url: string;
+  name: string;
+  driveFileId?: string;
+  driveFileUrl?: string;
+}
+
 export interface ProntuarioRecord {
   id: string;
   protocolNumber: string;
@@ -39,7 +47,8 @@ export interface ProntuarioRecord {
   // Pergunta 7: Descrição Detalhada
   descricao?: string;
   
-  // Pergunta 8: Registro Fotográfico
+  // Pergunta 8: Registro Fotográfico (múltiplas fotos + campos legados)
+  fotos?: PhotoAttachment[];
   fotoUrl?: string;
   fotoNome?: string;
   
@@ -64,8 +73,9 @@ export interface FormDataState {
   tipoOcorrencia: OccurrenceType | '';
   tipoOcorrenciaOutro: string;
   descricao: string;
-  fotoUrl: string;
-  fotoNome: string;
+  fotos: PhotoAttachment[];
+  fotoUrl?: string;
+  fotoNome?: string;
   driveFileId?: string;
   driveFileUrl?: string;
   dataIdentificacao: string;
