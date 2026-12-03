@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Printer, 
@@ -8,14 +8,35 @@ import {
   CloudUpload, 
   CheckCircle2, 
   Loader2,
-  AlertCircle 
+  AlertCircle,
+  Lock,
+  Unlock,
+  KeyRound,
+  Mail,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
 import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
-import { getRecordPhotos, updateRecordPhotos } from '../utils/storage';
+import { getRecordPhotos, getRecordOccurrences, getOccurrenceDetail, updateRecordPhotos } from '../utils/storage';
+import {
+  CHIEF_NAME,
+  CHIEF_SHORT_NAME,
+  CHIEF_EMAIL,
+  SENDER_EMAIL,
+  ChiefSession,
+  ChiefAuthStatusResponse,
+  getChiefAuthStatus,
+  sendChiefSetupEmail,
+  verifyChiefPassword,
+  validateChiefSession,
+} from '../services/chiefAuth';
 
 interface RecordDetailModalProps {
   record: ProntuarioRecord | null;
+  chiefSession: ChiefSession | null;
+  onChiefAuthenticated: (session: ChiefSession) => void;
+  onChiefLock: () => void;
   onClose: () => void;
   onUpdateStatus: (id: string, status: ProntuarioRecord['status']) => void;
   onRecordUpdated?: (updated: ProntuarioRecord) => void;
@@ -23,6 +44,9 @@ interface RecordDetailModalProps {
 
 export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
   record,
+  chiefSession,
+  onChiefAuthenticated,
+  onChiefLock,
   onClose,
   onUpdateStatus,
   onRecordUpdated,
@@ -30,7 +54,152 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  // Autenticação da chefia para alteração de status
+  const [authStatus, setAuthStatus] = useState<ChiefAuthStatusResponse | null>(null);
+  const [loadingAuthStatus, setLoadingAuthStatus] = useState(false);
+  const [showAuthPanel, setShowAuthPanel] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState<ProntuarioRecord['status'] | null>(null);
+  const [chiefPassword, setChiefPassword] = useState('');
+  const [showChiefPassword, setShowChiefPassword] = useState(false);
+  const [verifyingPassword, setVerifyingPassword] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!record) return;
+    let active = true;
+    setShowAuthPanel(false);
+    setPendingStatus(null);
+    setChiefPassword('');
+    setAuthError(null);
+    setEmailFeedback(null);
+
+    setLoadingAuthStatus(true);
+    getChiefAuthStatus()
+      .then((res) => {
+        if (active) setAuthStatus(res);
+      })
+      .finally(() => {
+        if (active) setLoadingAuthStatus(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [record?.id]);
+
   if (!record) return null;
+
+  const isSessionActive = Boolean(chiefSession && Date.now() < chiefSession.expiresAt);
+
+  const handleStatusButtonClick = async (targetStatus: NonNullable<ProntuarioRecord['status']>) => {
+    if (record.status === targetStatus) return;
+    setAuthError(null);
+    setEmailFeedback(null);
+
+    if (isSessionActive && chiefSession) {
+      setUpdatingStatus(true);
+      const stillValid = await validateChiefSession(chiefSession.token);
+      setUpdatingStatus(false);
+
+      if (stillValid) {
+        onUpdateStatus(record.id, targetStatus);
+        return;
+      }
+
+      // Sessão expirada ou revogada no servidor
+      onChiefLock();
+      setAuthError('Sessão da chefia expirada. Informe a senha novamente.');
+    }
+
+    setPendingStatus(targetStatus);
+    setShowAuthPanel(true);
+  };
+
+  const handleUnlockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setEmailFeedback(null);
+
+    if (!chiefPassword) {
+      setAuthError('Digite a senha da chefia do Controle e Avaliação.');
+      return;
+    }
+
+    setVerifyingPassword(true);
+    try {
+      const res = await verifyChiefPassword(chiefPassword);
+      if (!res.ok || !res.session) {
+        if (res.passwordConfigured === false) {
+          setAuthStatus((prev) => ({
+            ok: true,
+            chiefAuthSupported: true,
+            passwordConfigured: false,
+            chiefName: prev?.chiefName || CHIEF_NAME,
+            chiefEmail: prev?.chiefEmail || CHIEF_EMAIL,
+            senderEmail: prev?.senderEmail || SENDER_EMAIL,
+          }));
+        }
+        if (res.needsScriptUpdate) {
+          setAuthStatus({
+            ok: false,
+            chiefAuthSupported: false,
+            passwordConfigured: false,
+            needsScriptUpdate: true,
+            error: res.error,
+          });
+        }
+        setAuthError(res.error || 'Senha incorreta.');
+        return;
+      }
+
+      onChiefAuthenticated(res.session);
+      setChiefPassword('');
+      setShowAuthPanel(false);
+      setAuthError(null);
+
+      if (pendingStatus) {
+        onUpdateStatus(record.id, pendingStatus);
+        setPendingStatus(null);
+      }
+    } catch (err: any) {
+      setAuthError(err?.message || 'Erro ao validar a senha da chefia.');
+    } finally {
+      setVerifyingPassword(false);
+    }
+  };
+
+  const handleSendSetupEmail = async () => {
+    setSendingEmail(true);
+    setAuthError(null);
+    setEmailFeedback(null);
+    try {
+      const res = await sendChiefSetupEmail();
+      if (!res.ok) {
+        if (res.needsScriptUpdate) {
+          setAuthStatus({
+            ok: false,
+            chiefAuthSupported: false,
+            passwordConfigured: false,
+            needsScriptUpdate: true,
+            error: res.error,
+          });
+        }
+        setAuthError(res.error || 'Não foi possível enviar o e-mail.');
+        return;
+      }
+
+      setEmailFeedback(
+        `Link de criação de senha enviado de ${res.sentFrom || SENDER_EMAIL} para ${res.sentTo || CHIEF_EMAIL}.`
+      );
+    } catch (err: any) {
+      setAuthError(err?.message || 'Erro ao enviar o e-mail de criação de senha.');
+    } finally {
+      setSendingEmail(false);
+    }
+  };
 
   const handlePrint = () => {
     window.print();
@@ -53,7 +222,8 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
           i,
           updatedPhotos.length,
           photo.name,
-          photo.url
+          photo.url,
+          record.protocolNumber
         );
 
         if (photo.driveFileUrl) {
@@ -64,8 +234,8 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
         const driveResult = await uploadPhotoToDrive({
           dataUrl: photo.url,
           fileName: targetFileName,
-          patientName: record.paciente,
-          protocolNumber: record.prontuario,
+          patientName: record.paciente?.trim() || 'Não identificado',
+          protocolNumber: record.prontuario?.trim() || record.protocolNumber,
         });
 
         updatedPhotos[i] = {
@@ -153,28 +323,227 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
         {/* Modal Printable Content */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 print:p-0 print:overflow-visible">
           
-          {/* Status selector (interactive) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg print:hidden">
-            <div className="flex items-center gap-2 text-xs">
-              <Tag className="w-4 h-4 text-slate-500" />
-              <span className="font-medium text-slate-700">Status do Registro:</span>
+          {/* Status selector (exclusivo da Chefia do Controle e Avaliação via senha) */}
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-xs">
+                  <Tag className="w-4 h-4 text-slate-500" />
+                  <span className="font-semibold text-slate-800">Status do Registro</span>
+                  {isSessionActive ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium">
+                      <Unlock className="w-3 h-3" />
+                      Chefia autenticada ({CHIEF_SHORT_NAME})
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
+                      <Lock className="w-3 h-3" />
+                      Restrito à Chefia
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Alteração permitida apenas pela chefia do Controle e Avaliação ({CHIEF_NAME}) mediante senha.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {isSessionActive ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChiefLock();
+                      setShowAuthPanel(false);
+                      setPendingStatus(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                    title="Bloquear alteração de status"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>Bloquear</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAuthPanel((prev) => !prev);
+                      setAuthError(null);
+                      setEmailFeedback(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-md transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>{showAuthPanel ? 'Fechar' : 'Desbloquear'}</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              {(['Pendente', 'Em Análise', 'Corrigido', 'Arquivado'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => onUpdateStatus(record.id, st)}
-                  className={`text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                    record.status === st
-                      ? 'bg-sky-700 text-white font-medium shadow-xs'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['Pendente', 'Em Análise', 'Corrigido', 'Arquivado'] as const).map((st) => {
+                const isCurrent = (record.status || 'Pendente') === st;
+                const isQueued = pendingStatus === st && showAuthPanel && !isSessionActive;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={updatingStatus}
+                    onClick={() => handleStatusButtonClick(st)}
+                    className={`text-xs px-2.5 py-1.5 rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-60 ${
+                      isCurrent
+                        ? 'bg-sky-700 text-white font-medium shadow-xs'
+                        : isQueued
+                        ? 'bg-amber-100 border border-amber-400 text-amber-900 font-medium'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                    title={
+                      isSessionActive
+                        ? `Alterar status para ${st}`
+                        : `Clique para autenticar com a senha da chefia e alterar para ${st}`
+                    }
+                  >
+                    {!isSessionActive && !isCurrent && <Lock className="w-3 h-3 text-slate-400" />}
+                    <span>{st}</span>
+                  </button>
+                );
+              })}
+              {updatingStatus && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 ml-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Validando...
+                </span>
+              )}
             </div>
+
+            {/* Painel inline de autenticação da chefia */}
+            {showAuthPanel && !isSessionActive && (
+              <div className="pt-3 border-t border-slate-200 space-y-3">
+                {pendingStatus && (
+                  <p className="text-xs text-slate-700">
+                    Informe a senha da chefia para alterar o status para{' '}
+                    <strong className="text-sky-800">{pendingStatus}</strong>:
+                  </p>
+                )}
+
+                {loadingAuthStatus ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-700" />
+                    <span>Verificando configuração da senha da chefia...</span>
+                  </div>
+                ) : authStatus?.needsScriptUpdate ? (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
+                    <p className="font-semibold">Atualização pendente no Google Apps Script</p>
+                    <p>
+                      Publique a nova versão do arquivo <code className="font-mono">google-apps-script/Code.gs</code> na conta{' '}
+                      <strong className="font-mono">{SENDER_EMAIL}</strong> para ativar o envio do link de senha para{' '}
+                      <strong className="font-mono">{CHIEF_EMAIL}</strong> e a validação de status.
+                    </p>
+                  </div>
+                ) : authStatus && !authStatus.passwordConfigured ? (
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg space-y-2.5 text-xs text-sky-950">
+                    <p>
+                      A senha da chefia (<strong>{CHIEF_NAME}</strong>) ainda não foi definida. Envie o link de criação de senha de{' '}
+                      <span className="font-mono font-semibold">{SENDER_EMAIL}</span> para{' '}
+                      <span className="font-mono font-semibold">{CHIEF_EMAIL}</span>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleSendSetupEmail}
+                      disabled={sendingEmail}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-70 rounded-lg transition-colors cursor-pointer"
+                    >
+                      {sendingEmail ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Enviando e-mail...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>Enviar link de criação de senha para {CHIEF_EMAIL}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleUnlockSubmit} className="space-y-2.5">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={showChiefPassword ? 'text' : 'password'}
+                          value={chiefPassword}
+                          onChange={(e) => {
+                            setChiefPassword(e.target.value);
+                            if (authError) setAuthError(null);
+                          }}
+                          placeholder="Digite a senha da chefia"
+                          autoComplete="current-password"
+                          className="w-full pl-3 pr-9 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowChiefPassword((prev) => !prev)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          aria-label={showChiefPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        >
+                          {showChiefPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={verifyingPassword}
+                        className="px-4 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-70 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        {verifyingPassword ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Verificando...</span>
+                          </>
+                        ) : (
+                          <>
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>{pendingStatus ? 'Confirmar e Alterar' : 'Confirmar Senha'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-500">
+                        Primeiro acesso ou precisa redefinir a senha?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleSendSetupEmail}
+                        disabled={sendingEmail}
+                        className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-900 hover:underline disabled:opacity-60 cursor-pointer"
+                      >
+                        {sendingEmail ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Mail className="w-3 h-3" />
+                        )}
+                        <span>Enviar link por e-mail para {CHIEF_EMAIL}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {emailFeedback && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center gap-2 text-xs text-emerald-800">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{emailFeedback}</span>
+                  </div>
+                )}
+
+                {authError && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2 text-xs text-rose-700">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{authError}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Section 1: Dados do Prontuário e Local */}
@@ -185,22 +554,33 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div>
                 <span className="text-xs text-slate-400 block">Nome do Paciente</span>
-                <span className="font-semibold text-slate-900">{record.paciente}</span>
-              </div>
-              <div>
-                <span className="text-xs text-slate-400 block">Número do Prontuário</span>
-                <span className="font-mono font-bold text-sky-800 text-base">{record.prontuario}</span>
-              </div>
-              <div>
-                <span className="text-xs text-slate-400 block">Localização / Setor</span>
-                <span className="font-medium text-slate-800">
-                  {record.localizacao}
-                  {record.descricaoLocalizacao ? ` (${record.descricaoLocalizacao})` : ''}
+                <span className={record.paciente?.trim() ? 'font-semibold text-slate-900' : 'italic text-slate-400'}>
+                  {record.paciente?.trim() || 'Não identificado'}
                 </span>
               </div>
               <div>
-                <span className="text-xs text-slate-400 block">Tipo do Documento</span>
-                <span className="font-medium text-slate-800">{record.tipoDocumento}</span>
+                <span className="text-xs text-slate-400 block">Número do Prontuário</span>
+                <span
+                  className={
+                    record.prontuario?.trim()
+                      ? 'font-mono font-bold text-sky-800 text-base'
+                      : 'italic text-slate-400 text-sm'
+                  }
+                >
+                  {record.prontuario?.trim() || 'Não identificado'}
+                </span>
+              </div>
+              <div className="sm:col-span-2">
+                <span className="text-xs text-slate-400 block">Localização / Setor</span>
+                <span className="font-medium text-slate-800 block">
+                  {record.localizacao}
+                  {record.descricaoLocalizacao ? ` (${record.descricaoLocalizacao})` : ''}
+                </span>
+                {record.localizacao === 'Controle e Avaliação' && (
+                  <span className="text-[11px] text-slate-400 block mt-0.5">
+                    *identificado na organização do prontuário
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -212,11 +592,22 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div>
-                <span className="text-xs text-slate-400 block">Tipo de Ocorrência</span>
-                <span className="font-bold text-rose-700">
-                  {record.tipoOcorrencia}
-                  {record.tipoOcorrenciaOutro ? ` - ${record.tipoOcorrenciaOutro}` : ''}
-                </span>
+                <span className="text-xs text-slate-400 block mb-1">Tipo(s) de Ocorrência</span>
+                <ul className="space-y-1.5">
+                  {getRecordOccurrences(record).map((occ) => {
+                    const detail = getOccurrenceDetail(record, occ);
+                    return (
+                      <li key={occ} className="leading-snug">
+                        <span className="font-bold text-rose-700 block">{occ}</span>
+                        {detail && (
+                          <span className="text-xs text-slate-600 block mt-0.5">
+                            Especificação: <strong className="font-medium text-slate-800">{detail}</strong>
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
               <div>
                 <span className="text-xs text-slate-400 block">Data da Identificação do Problema</span>

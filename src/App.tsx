@@ -5,21 +5,42 @@ import { RecordsList } from './components/RecordsList';
 import { StatsDashboard } from './components/StatsDashboard';
 import { SuccessModal } from './components/SuccessModal';
 import { RecordDetailModal } from './components/RecordDetailModal';
+import { ChiefPasswordSetup } from './components/ChiefPasswordSetup';
 import { ProntuarioRecord } from './types/form';
 import { getRecords, saveRecord, updateRecordStatus, deleteRecord } from './utils/storage';
+import { ChiefSession } from './services/chiefAuth';
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'form' | 'records' | 'stats'>('form');
   const [records, setRecords] = useState<ProntuarioRecord[]>([]);
   const [submittedRecord, setSubmittedRecord] = useState<ProntuarioRecord | null>(null);
   const [selectedRecordForDetail, setSelectedRecordForDetail] = useState<ProntuarioRecord | null>(null);
+  const [chiefSession, setChiefSession] = useState<ChiefSession | null>(null);
+  const [passwordSetupToken, setPasswordSetupToken] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('definir-senha')?.trim();
+    return token || null;
+  });
 
   useEffect(() => {
     setRecords(getRecords());
   }, []);
 
+  // Remove o token da barra de endereços após leitura para não permanecer no histórico do navegador
+  useEffect(() => {
+    if (!passwordSetupToken) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('definir-senha')) {
+      url.searchParams.delete('definir-senha');
+      const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+  }, [passwordSetupToken]);
+
   const handleSaveRecord = (
-    data: Omit<ProntuarioRecord, 'id' | 'protocolNumber' | 'createdAt'>
+    data: Omit<ProntuarioRecord, 'id' | 'protocolNumber' | 'createdAt'> & {
+      protocolNumber?: string;
+    }
   ): ProntuarioRecord => {
     const saved = saveRecord(data);
     setRecords((prev) => [saved, ...prev]);
@@ -60,6 +81,15 @@ export default function App() {
       window.print();
     }, 300);
   };
+
+  if (passwordSetupToken) {
+    return (
+      <ChiefPasswordSetup
+        token={passwordSetupToken}
+        onBackToApp={() => setPasswordSetupToken(null)}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-sky-200">
@@ -112,6 +142,9 @@ export default function App() {
         {/* Record Detail Modal with Printable Layout */}
         <RecordDetailModal
           record={selectedRecordForDetail}
+          chiefSession={chiefSession}
+          onChiefAuthenticated={setChiefSession}
+          onChiefLock={() => setChiefSession(null)}
           onClose={() => setSelectedRecordForDetail(null)}
           onUpdateStatus={handleUpdateStatus}
           onRecordUpdated={handleRecordUpdated}

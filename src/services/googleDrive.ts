@@ -24,23 +24,40 @@ export interface DriveUploadResult {
 }
 
 /**
- * Gera o nome padronizado do arquivo com base no número do prontuário:
- * - 1 foto: <prontuario>.<ext> (ex.: 90335242.jpg)
- * - 2+ fotos: <prontuario>_01.<ext>, <prontuario>_02.<ext>, ...
+ * Remove o prefixo "CISAM" e os hífens do número de protocolo para uso no nome de arquivo.
+ * Ex.: "CISAM-2026-0038" -> "20260038"
+ */
+export function formatProtocolForFileName(protocolNumber?: string): string {
+  if (!protocolNumber) return '';
+  return protocolNumber
+    .trim()
+    .replace(/^CISAM/i, '')
+    .replace(/-/g, '')
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '');
+}
+
+/**
+ * Gera o nome padronizado do arquivo com base no número do prontuário,
+ * ou, na ausência deste, no número de protocolo sem "CISAM" e sem hífens:
+ * - 1 foto: <base>.<ext> (ex.: 90335242.jpg ou 20260038.jpg)
+ * - 2+ fotos: <base>_01.<ext>, <base>_02.<ext>, ... (ex.: 20260038_01.jpg, 20260038_02.jpg)
  */
 export function buildProntuarioFileName(
   prontuario: string,
   index: number,
   total: number,
   originalName?: string,
-  dataUrl?: string
+  dataUrl?: string,
+  protocolNumber?: string
 ): string {
   const sanitizedProntuario = prontuario
     .trim()
     .replace(/[\\/:*?"<>|]+/g, '')
     .replace(/\s+/g, '_');
 
-  const base = sanitizedProntuario || 'prontuario';
+  const fallbackProtocol = formatProtocolForFileName(protocolNumber);
+  const base = sanitizedProntuario || fallbackProtocol || 'prontuario';
   const suffix = total > 1 ? `_${String(index + 1).padStart(2, '0')}` : '';
 
   let ext = 'jpg';

@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, Printer, Plus, ClipboardList, X, ExternalLink, FolderLock } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
 import { CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
+import { formatRecordOccurrences } from '../utils/storage';
 
 interface SuccessModalProps {
   record: ProntuarioRecord | null;
@@ -65,13 +66,13 @@ export const SuccessModal: React.FC<SuccessModalProps> = ({
               <div>
                 <span className="text-slate-400 block">Paciente:</span>
                 <span className="font-semibold text-slate-800 truncate block">
-                  {record.paciente}
+                  {record.paciente?.trim() || 'Não identificado'}
                 </span>
               </div>
               <div>
                 <span className="text-slate-400 block">Prontuário:</span>
                 <span className="font-mono font-semibold text-slate-800 block">
-                  {record.prontuario}
+                  {record.prontuario?.trim() || 'Não identificado'}
                 </span>
               </div>
               <div>
@@ -79,11 +80,16 @@ export const SuccessModal: React.FC<SuccessModalProps> = ({
                 <span className="font-semibold text-slate-800 block">
                   {record.localizacao === 'Outro local' ? record.descricaoLocalizacao : record.localizacao}
                 </span>
+                {record.localizacao === 'Controle e Avaliação' && (
+                  <span className="text-[10px] text-slate-400 block leading-tight mt-0.5">
+                    *identificado na organização do prontuário
+                  </span>
+                )}
               </div>
               <div>
-                <span className="text-slate-400 block">Ocorrência:</span>
+                <span className="text-slate-400 block">Ocorrência(s):</span>
                 <span className="font-semibold text-slate-800 block">
-                  {record.tipoOcorrencia === 'Outro' ? record.tipoOcorrenciaOutro : record.tipoOcorrencia}
+                  {formatRecordOccurrences(record) || '-'}
                 </span>
               </div>
             </div>

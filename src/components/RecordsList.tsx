@@ -15,7 +15,7 @@ import {
   FolderLock
 } from 'lucide-react';
 import { ProntuarioRecord, LocationOption, OccurrenceType } from '../types/form';
-import { exportRecordsToCSV, getRecordPhotos } from '../utils/storage';
+import { exportRecordsToCSV, getRecordPhotos, getRecordOccurrences, getOccurrenceDetail } from '../utils/storage';
 import { CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 interface RecordsListProps {
@@ -36,19 +36,26 @@ export const RecordsList: React.FC<RecordsListProps> = ({
   const [selectedType, setSelectedType] = useState<string>('all');
 
   const filteredRecords = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     return records.filter((r) => {
+      const occurrences = getRecordOccurrences(r);
+      const occurrenceText = occurrences
+        .map((type) => `${type} ${getOccurrenceDetail(r, type) || ''}`)
+        .join(' ')
+        .toLowerCase();
+
       const matchSearch =
-        searchTerm === '' ||
-        r.paciente.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.prontuario.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.protocolNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.tipoDocumento.toLowerCase().includes(searchTerm.toLowerCase());
+        q === '' ||
+        (r.paciente || '').toLowerCase().includes(q) ||
+        (r.prontuario || '').toLowerCase().includes(q) ||
+        r.protocolNumber.toLowerCase().includes(q) ||
+        occurrenceText.includes(q);
 
       const matchLocation =
         selectedLocation === 'all' || r.localizacao === selectedLocation;
 
       const matchType =
-        selectedType === 'all' || r.tipoOcorrencia === selectedType;
+        selectedType === 'all' || occurrences.includes(selectedType as OccurrenceType);
 
       return matchSearch && matchLocation && matchType;
     });
@@ -155,6 +162,9 @@ export const RecordsList: React.FC<RecordsListProps> = ({
               <option value="DNV rosa avulsa">DNV rosa avulsa</option>
               <option value="DNV branca">DNV branca</option>
               <option value="DNV amarela">DNV amarela</option>
+              <option value="Ausência de Documento">Ausência de Documento</option>
+              <option value="Documento de Terceiro">Documento de Terceiro</option>
+              <option value="Anexo indevido">Anexo indevido</option>
               <option value="Outro">Outro</option>
             </select>
           </div>
@@ -233,13 +243,19 @@ export const RecordsList: React.FC<RecordsListProps> = ({
                       </td>
 
                       <td className="py-3 px-4">
-                        <span className="font-semibold text-slate-900 block truncate max-w-[200px]">
-                          {r.paciente}
+                        <span
+                          className={`block truncate max-w-[200px] ${
+                            r.paciente?.trim()
+                              ? 'font-semibold text-slate-900'
+                              : 'italic text-slate-400 font-normal'
+                          }`}
+                        >
+                          {r.paciente?.trim() || 'Não identificado'}
                         </span>
                         <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                          <span className="font-mono font-medium">Pront.: {r.prontuario}</span>
-                          <span>·</span>
-                          <span className="truncate max-w-[120px]">{r.tipoDocumento}</span>
+                          <span className="font-mono font-medium">
+                            Pront.: {r.prontuario?.trim() || 'Não identificado'}
+                          </span>
                         </div>
                       </td>
 
@@ -247,6 +263,11 @@ export const RecordsList: React.FC<RecordsListProps> = ({
                         <span className="font-medium text-slate-800 block">
                           {r.localizacao}
                         </span>
+                        {r.localizacao === 'Controle e Avaliação' && (
+                          <span className="text-[11px] text-slate-400 block leading-tight mt-0.5">
+                            *identificado na organização do prontuário
+                          </span>
+                        )}
                         {r.descricaoLocalizacao && (
                           <span className="text-[11px] text-slate-400 block truncate max-w-[140px]">
                             {r.descricaoLocalizacao}
@@ -255,14 +276,23 @@ export const RecordsList: React.FC<RecordsListProps> = ({
                       </td>
 
                       <td className="py-3 px-4">
-                        <span className="font-medium text-slate-800 block">
-                          {r.tipoOcorrencia}
-                        </span>
-                        {r.tipoOcorrenciaOutro && (
-                          <span className="text-[11px] text-slate-400 block truncate max-w-[140px]">
-                            {r.tipoOcorrenciaOutro}
-                          </span>
-                        )}
+                        <div className="space-y-1">
+                          {getRecordOccurrences(r).map((occ) => {
+                            const detail = getOccurrenceDetail(r, occ);
+                            return (
+                              <div key={occ}>
+                                <span className="font-medium text-slate-800 block leading-snug">
+                                  {occ}
+                                </span>
+                                {detail && (
+                                  <span className="text-[11px] text-slate-400 block truncate max-w-[180px]">
+                                    {detail}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4">

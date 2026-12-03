@@ -24,6 +24,7 @@ import {
 interface PhotoCaptureProps {
   photos: PhotoAttachment[];
   prontuario: string;
+  protocolNumber?: string;
   onChange: (photos: PhotoAttachment[]) => void;
   error?: string;
 }
@@ -78,6 +79,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
   photos,
   prontuario,
+  protocolNumber,
   onChange,
   error,
 }) => {
@@ -412,7 +414,9 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
               </span>
             </div>
             <span className="text-[11px] text-slate-400">
-              Nomeação automática pelo número do prontuário
+              {prontuario.trim()
+                ? 'Nomeação automática pelo número do prontuário'
+                : 'Sem prontuário: nomeação pelo protocolo'}
             </span>
           </div>
 
@@ -423,7 +427,8 @@ export const PhotoCapture: React.FC<PhotoCaptureProps> = ({
                 index,
                 photos.length,
                 photo.name,
-                photo.url
+                photo.url,
+                protocolNumber
               );
               const isPdf = photo.url.startsWith('data:application/pdf');
 

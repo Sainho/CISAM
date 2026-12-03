@@ -10,7 +10,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
-import { exportRecordsToCSV } from '../utils/storage';
+import { exportRecordsToCSV, getRecordOccurrences } from '../utils/storage';
 
 interface StatsDashboardProps {
   records: ProntuarioRecord[];
@@ -31,17 +31,27 @@ export const StatsDashboard: React.FC<StatsDashboardProps> = ({
     return acc;
   }, {} as Record<string, number>);
 
-  // Breakdown by occurrence
+  // Breakdown by occurrence (supports multiple occurrences per record)
   const byOccurrence = records.reduce((acc, r) => {
-    acc[r.tipoOcorrencia] = (acc[r.tipoOcorrencia] || 0) + 1;
+    for (const occ of getRecordOccurrences(r)) {
+      acc[occ] = (acc[occ] || 0) + 1;
+    }
     return acc;
   }, {} as Record<string, number>);
 
-  // DNV specific issues
-  const dnvCount = records.filter((r) => r.tipoOcorrencia.startsWith('DNV')).length;
-  const rasuraCount = records.filter((r) => r.tipoOcorrencia === 'Rasura').length;
-  const danificadoCount = records.filter((r) => r.tipoOcorrencia === 'Documento danificado ou rasgado').length;
-  const folhaAvulsaCount = records.filter((r) => r.tipoOcorrencia === 'Folha avulsa sem protocolar').length;
+  // Specific occurrence counts
+  const dnvCount = records.filter((r) =>
+    getRecordOccurrences(r).some((occ) => occ.startsWith('DNV'))
+  ).length;
+  const rasuraCount = records.filter((r) =>
+    getRecordOccurrences(r).includes('Rasura')
+  ).length;
+  const danificadoCount = records.filter((r) =>
+    getRecordOccurrences(r).includes('Documento danificado ou rasgado')
+  ).length;
+  const folhaAvulsaCount = records.filter((r) =>
+    getRecordOccurrences(r).includes('Folha avulsa sem protocolar')
+  ).length;
 
   const sortedLocations = Object.entries(byLocation).sort((a, b) => b[1] - a[1]);
   const sortedOccurrences = Object.entries(byOccurrence).sort((a, b) => b[1] - a[1]);

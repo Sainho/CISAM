@@ -15,15 +15,18 @@ import {
   Loader2,
   FolderLock
 } from 'lucide-react';
-import { LocationOption, OccurrenceType, FormDataState, PhotoAttachment, ProntuarioRecord } from '../types/form';
-import { SUGGESTED_DOCUMENTS } from '../data/mockData';
+import { LocationOption, OccurrenceType, OccurrenceDetailsMap, FormDataState, PhotoAttachment, ProntuarioRecord } from '../types/form';
 import { PhotoCapture } from './PhotoCapture';
-import { saveDraft, getDraft, clearDraft } from '../utils/storage';
+import { saveDraft, getDraft, clearDraft, generateNextProtocolNumber } from '../utils/storage';
 import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 interface CisamFormProps {
   onSubmitSuccess: (record: ProntuarioRecord) => void;
-  onSaveRecord: (data: Omit<ProntuarioRecord, 'id' | 'protocolNumber' | 'createdAt'>) => ProntuarioRecord;
+  onSaveRecord: (
+    data: Omit<ProntuarioRecord, 'id' | 'protocolNumber' | 'createdAt'> & {
+      protocolNumber?: string;
+    }
+  ) => ProntuarioRecord;
 }
 
 const LOCATION_OPTIONS: { label: LocationOption; nextStep: 'Pular para a pergunta 3' | 'Pular para a pergunta 2' }[] = [
@@ -38,24 +41,64 @@ const LOCATION_OPTIONS: { label: LocationOption; nextStep: 'Pular para a pergunt
   { label: 'Outro local', nextStep: 'Pular para a pergunta 2' },
 ];
 
-const OCCURRENCE_OPTIONS: { label: OccurrenceType; nextStep: 'Pular para a pergunta 7' | 'Pular para a pergunta 8' }[] = [
-  { label: 'Rasura', nextStep: 'Pular para a pergunta 7' },
-  { label: 'Documento danificado ou rasgado', nextStep: 'Pular para a pergunta 7' },
-  { label: 'Folha avulsa sem protocolar', nextStep: 'Pular para a pergunta 8' },
-  { label: 'DNV rosa avulsa', nextStep: 'Pular para a pergunta 8' },
-  { label: 'DNV branca', nextStep: 'Pular para a pergunta 8' },
-  { label: 'DNV amarela', nextStep: 'Pular para a pergunta 8' },
-  { label: 'Outro', nextStep: 'Pular para a pergunta 7' },
+interface OccurrenceOptionConfig {
+  label: OccurrenceType;
+  requiresDescription: boolean;
+  openField?: {
+    placeholder: string;
+    errorMessage: string;
+  };
+}
+
+const OCCURRENCE_OPTIONS: OccurrenceOptionConfig[] = [
+  { label: 'Rasura', requiresDescription: true },
+  { label: 'Documento danificado ou rasgado', requiresDescription: true },
+  { label: 'Folha avulsa sem protocolar', requiresDescription: false },
+  { label: 'DNV rosa avulsa', requiresDescription: false },
+  { label: 'DNV branca', requiresDescription: false },
+  { label: 'DNV amarela', requiresDescription: false },
+  {
+    label: 'Ausência de Documento',
+    requiresDescription: false,
+    openField: {
+      placeholder: 'Especifique o(s) documento(s) faltante(s)...',
+      errorMessage: 'Especifique o(s) documento(s) faltante(s).',
+    },
+  },
+  {
+    label: 'Documento de Terceiro',
+    requiresDescription: false,
+    openField: {
+      placeholder: 'Especifique o(s) documento(s) de terceiro...',
+      errorMessage: 'Especifique o(s) documento(s) de terceiro.',
+    },
+  },
+  {
+    label: 'Anexo indevido',
+    requiresDescription: false,
+    openField: {
+      placeholder: 'Especifique o(s) documento(s) anexado(s) indevidamente...',
+      errorMessage: 'Especifique o(s) documento(s) anexado(s) indevidamente.',
+    },
+  },
+  {
+    label: 'Outro',
+    requiresDescription: true,
+    openField: {
+      placeholder: 'Especifique a ocorrência...',
+      errorMessage: 'Especifique o tipo da ocorrência.',
+    },
+  },
 ];
 
 const INITIAL_FORM: FormDataState = {
   localizacao: '',
   descricaoLocalizacao: '',
+  identificacaoIndisponivel: false,
   paciente: '',
   prontuario: '',
-  tipoDocumento: '',
-  tipoOcorrencia: '',
-  tipoOcorrenciaOutro: '',
+  tiposOcorrencia: [],
+  ocorrenciasDetalhes: {},
   descricao: '',
   fotos: [],
   dataIdentificacao: new Date().toISOString().split('T')[0],
@@ -63,8 +106,10 @@ const INITIAL_FORM: FormDataState = {
 
 function normalizeDraft(draft: FormDataState | null): FormDataState {
   if (!draft) return INITIAL_FORM;
-  if (Array.isArray(draft.fotos)) return draft;
-  const migratedFotos: PhotoAttachment[] = draft.fotoUrl
+
+  const migratedFotos: PhotoAttachment[] = Array.isArray(draft.fotos)
+    ? draft.fotos
+    : draft.fotoUrl
     ? [
         {
           id: 'draft-legacy-1',
@@ -75,18 +120,35 @@ function normalizeDraft(draft: FormDataState | null): FormDataState {
         },
       ]
     : [];
+
+  const migratedOcorrencias: OccurrenceType[] = Array.isArray(draft.tiposOcorrencia)
+    ? draft.tiposOcorrencia
+    : draft.tipoOcorrencia
+    ? [draft.tipoOcorrencia]
+    : [];
+
+  const migratedDetalhes: OccurrenceDetailsMap = {
+    ...(draft.ocorrenciasDetalhes || {}),
+  };
+  if (draft.tipoOcorrenciaOutro && !migratedDetalhes['Outro']) {
+    migratedDetalhes['Outro'] = draft.tipoOcorrenciaOutro;
+  }
+
   return {
     ...INITIAL_FORM,
     ...draft,
     fotos: migratedFotos,
+    tiposOcorrencia: migratedOcorrencias,
+    ocorrenciasDetalhes: migratedDetalhes,
   };
 }
 
 export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRecord }) => {
   const [formData, setFormData] = useState<FormDataState>(() => normalizeDraft(getDraft()));
+  const [nextProtocol, setNextProtocol] = useState<string>(() => generateNextProtocolNumber());
+  const [pendingProtocol, setPendingProtocol] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [hasDraftLoaded, setHasDraftLoaded] = useState(false);
   const [draftSavedTime, setDraftSavedTime] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
@@ -94,7 +156,13 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
 
   // Auto-save draft on changes
   useEffect(() => {
-    if (formData.paciente || formData.prontuario || formData.localizacao) {
+    if (
+      formData.paciente ||
+      formData.prontuario ||
+      formData.identificacaoIndisponivel ||
+      formData.localizacao ||
+      formData.tiposOcorrencia.length > 0
+    ) {
       saveDraft(formData);
       setDraftSavedTime(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
     }
@@ -119,8 +187,66 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     }
   };
 
-  const handleDocumentSuggestion = (doc: string) => {
-    handleChange('tipoDocumento', doc);
+  const handleToggleIdentificacaoIndisponivel = (checked: boolean) => {
+    setFormData((prev) => ({
+      ...prev,
+      identificacaoIndisponivel: checked,
+    }));
+
+    if (checked) {
+      setErrors((prev) => {
+        const updated = { ...prev };
+        delete updated.paciente;
+        delete updated.prontuario;
+        return updated;
+      });
+    }
+  };
+
+  const handleToggleOccurrence = (option: OccurrenceType) => {
+    setFormData((prev) => {
+      const exists = prev.tiposOcorrencia.includes(option);
+      const nextTipos = exists
+        ? prev.tiposOcorrencia.filter((item) => item !== option)
+        : [...prev.tiposOcorrencia, option];
+
+      const nextDetalhes = { ...prev.ocorrenciasDetalhes };
+      if (exists) {
+        delete nextDetalhes[option];
+      }
+
+      return {
+        ...prev,
+        tiposOcorrencia: nextTipos,
+        ocorrenciasDetalhes: nextDetalhes,
+      };
+    });
+
+    setErrors((prev) => {
+      const updated = { ...prev };
+      delete updated.tiposOcorrencia;
+      delete updated[`detalhe-${option}`];
+      return updated;
+    });
+  };
+
+  const handleOccurrenceDetailChange = (option: OccurrenceType, value: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      ocorrenciasDetalhes: {
+        ...prev.ocorrenciasDetalhes,
+        [option]: value,
+      },
+    }));
+
+    const detailErrorKey = `detalhe-${option}`;
+    if (errors[detailErrorKey]) {
+      setErrors((prev) => {
+        const updated = { ...prev };
+        delete updated[detailErrorKey];
+        return updated;
+      });
+    }
   };
 
   const setDateToday = () => {
@@ -142,12 +268,14 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     const demo: FormDataState = {
       localizacao: 'Sala de Parto',
       descricaoLocalizacao: '',
+      identificacaoIndisponivel: false,
       paciente: 'Mariana Ribeiro Lima',
       prontuario: '489230',
-      tipoDocumento: 'Partograma',
-      tipoOcorrencia: 'Rasura',
-      tipoOcorrenciaOutro: '',
-      descricao: 'Rasura visível no traçado das contrações uterinas às 10h30, sem correção identificada com carimbo e assinatura.',
+      tiposOcorrencia: ['Rasura', 'Ausência de Documento'],
+      ocorrenciasDetalhes: {
+        'Ausência de Documento': 'Termo de Consentimento Livre e Esclarecido (TCLE)',
+      },
+      descricao: 'Rasura visível no traçado das contrações uterinas às 10h30 no partograma, sem correção identificada com carimbo e assinatura.',
       fotos: [
         {
           id: 'demo-photo-1',
@@ -164,22 +292,20 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
   const handleClear = () => {
     if (window.confirm('Deseja realmente limpar todos os campos deste formulário?')) {
       setFormData(INITIAL_FORM);
+      setPendingProtocol(null);
+      setNextProtocol(generateNextProtocolNumber());
       clearDraft();
       setErrors({});
     }
   };
 
-  // Logic: Pergunta 7 is strictly required if occurrence is 'Rasura', 'Documento danificado ou rasgado', or 'Outro'
-  const isQuestion7Required = 
-    formData.tipoOcorrencia === 'Rasura' || 
-    formData.tipoOcorrencia === 'Documento danificado ou rasgado' || 
-    formData.tipoOcorrencia === 'Outro';
+  // Logic: Pergunta 6 (Descrição) é obrigatória se alguma ocorrência selecionada exigir descrição detalhada
+  const isDescriptionRequired = formData.tiposOcorrencia.some(
+    (type) => OCCURRENCE_OPTIONS.find((opt) => opt.label === type)?.requiresDescription
+  );
 
-  const isQuestion7Skipped = 
-    formData.tipoOcorrencia === 'Folha avulsa sem protocolar' ||
-    formData.tipoOcorrencia === 'DNV rosa avulsa' ||
-    formData.tipoOcorrencia === 'DNV branca' ||
-    formData.tipoOcorrencia === 'DNV amarela';
+  const isDescriptionOptional =
+    formData.tiposOcorrencia.length > 0 && !isDescriptionRequired;
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -192,25 +318,30 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
       newErrors.descricaoLocalizacao = 'Informe a descrição do local/setor onde o erro foi detectado.';
     }
 
-    if (!formData.paciente.trim()) {
-      newErrors.paciente = 'Informe o nome do paciente.';
+    if (!formData.identificacaoIndisponivel) {
+      if (!formData.paciente.trim()) {
+        newErrors.paciente = 'Informe o nome do paciente.';
+      }
+
+      if (!formData.prontuario.trim()) {
+        newErrors.prontuario = 'Informe o número do prontuário.';
+      }
     }
 
-    if (!formData.prontuario.trim()) {
-      newErrors.prontuario = 'Informe o número do prontuário.';
+    if (formData.tiposOcorrencia.length === 0) {
+      newErrors.tiposOcorrencia = 'Selecione pelo menos um tipo de ocorrência.';
+    } else {
+      for (const opt of OCCURRENCE_OPTIONS) {
+        if (opt.openField && formData.tiposOcorrencia.includes(opt.label)) {
+          const detailVal = formData.ocorrenciasDetalhes[opt.label]?.trim() || '';
+          if (!detailVal) {
+            newErrors[`detalhe-${opt.label}`] = opt.openField.errorMessage;
+          }
+        }
+      }
     }
 
-    if (!formData.tipoDocumento.trim()) {
-      newErrors.tipoDocumento = 'Informe o tipo do documento onde está o erro.';
-    }
-
-    if (!formData.tipoOcorrencia) {
-      newErrors.tipoOcorrencia = 'Selecione o tipo de ocorrência.';
-    } else if (formData.tipoOcorrencia === 'Outro' && !formData.tipoOcorrenciaOutro.trim()) {
-      newErrors.tipoOcorrenciaOutro = 'Especifique o tipo da ocorrência.';
-    }
-
-    if (isQuestion7Required && !formData.descricao.trim()) {
+    if (isDescriptionRequired && !formData.descricao.trim()) {
       newErrors.descricao = 'Descreva detalhadamente o erro ou inconsistência detectado.';
     }
 
@@ -225,9 +356,10 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     setErrors(newErrors);
 
     if (Object.keys(newErrors).length > 0) {
-      // Scroll to first error
       const firstErrorKey = Object.keys(newErrors)[0];
-      const element = document.getElementById(`field-${firstErrorKey}`);
+      const element =
+        document.getElementById(`field-${firstErrorKey}`) ||
+        document.getElementById('field-tiposOcorrencia');
       if (element) {
         element.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -237,7 +369,8 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     return true;
   };
 
-  const finalizeRecord = (finalPhotos: PhotoAttachment[]) => {
+  const finalizeRecord = (finalPhotos: PhotoAttachment[], protocolNumber?: string) => {
+    const resolvedProtocol = protocolNumber || pendingProtocol || generateNextProtocolNumber();
     const namedPhotos = finalPhotos.map((photo, index) => ({
       ...photo,
       name: buildProntuarioFileName(
@@ -245,19 +378,31 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
         index,
         finalPhotos.length,
         photo.name,
-        photo.url
+        photo.url,
+        resolvedProtocol
       ),
     }));
     const firstPhoto = namedPhotos[0];
 
+    const cleanedDetails: OccurrenceDetailsMap = {};
+    for (const type of formData.tiposOcorrencia) {
+      const val = formData.ocorrenciasDetalhes[type]?.trim();
+      if (val) {
+        cleanedDetails[type] = val;
+      }
+    }
+
     const saved = onSaveRecord({
+      protocolNumber: resolvedProtocol,
       localizacao: formData.localizacao as LocationOption,
       descricaoLocalizacao: formData.localizacao === 'Outro local' ? formData.descricaoLocalizacao : undefined,
+      identificacaoIndisponivel: formData.identificacaoIndisponivel || undefined,
       paciente: formData.paciente.trim(),
       prontuario: formData.prontuario.trim(),
-      tipoDocumento: formData.tipoDocumento.trim(),
-      tipoOcorrencia: formData.tipoOcorrencia as OccurrenceType,
-      tipoOcorrenciaOutro: formData.tipoOcorrencia === 'Outro' ? formData.tipoOcorrenciaOutro.trim() : undefined,
+      tiposOcorrencia: formData.tiposOcorrencia,
+      ocorrenciasDetalhes: Object.keys(cleanedDetails).length > 0 ? cleanedDetails : undefined,
+      tipoOcorrencia: formData.tiposOcorrencia[0],
+      tipoOcorrenciaOutro: cleanedDetails['Outro'],
       descricao: formData.descricao.trim() || undefined,
       fotos: namedPhotos,
       fotoUrl: firstPhoto?.url,
@@ -271,6 +416,8 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
 
     clearDraft();
     setFormData(INITIAL_FORM);
+    setPendingProtocol(null);
+    setNextProtocol(generateNextProtocolNumber());
     setSubmitDriveError(null);
     setUploadProgressText(null);
     setIsSubmitting(false);
@@ -284,6 +431,9 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
     setIsSubmitting(true);
     setSubmitDriveError(null);
 
+    const protocolToUse = pendingProtocol || generateNextProtocolNumber();
+    setPendingProtocol(protocolToUse);
+
     const total = formData.fotos.length;
     const updatedPhotos: PhotoAttachment[] = [...formData.fotos];
 
@@ -295,7 +445,8 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
           i,
           total,
           photo.name,
-          photo.url
+          photo.url,
+          protocolToUse
         );
 
         // Pula fotos já enviadas numa tentativa anterior
@@ -311,8 +462,8 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
         const result = await uploadPhotoToDrive({
           dataUrl: photo.url,
           fileName: targetFileName,
-          patientName: formData.paciente.trim(),
-          protocolNumber: formData.prontuario.trim(),
+          patientName: formData.paciente.trim() || 'Não identificado',
+          protocolNumber: formData.prontuario.trim() || protocolToUse,
         });
 
         updatedPhotos[i] = {
@@ -334,7 +485,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
       return;
     }
 
-    finalizeRecord(updatedPhotos);
+    finalizeRecord(updatedPhotos, protocolToUse);
   };
 
   return (
@@ -498,28 +649,61 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
         )}
 
         {/* ========================================================
-            SEÇÃO 2: IDENTIFICAÇÃO DO DOCUMENTO (Perguntas 3, 4, 5, 6)
+            SEÇÃO 2: IDENTIFICAÇÃO DO PRONTUÁRIO E OCORRÊNCIAS (Perguntas 3, 4, 5)
         ======================================================== */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 sm:p-7 space-y-6">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <FileText className="w-4 h-4 text-sky-700" />
-              Identificação do Documento
+              Identificação do Prontuário e Ocorrência
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Dados do paciente e especificação da peça documental sob auditoria.
+              Dados do paciente e tipos de inconsistência identificados sob auditoria.
             </p>
           </div>
 
+          {/* Caixa de seleção para dispensar obrigatoriedade quando não for possível identificar paciente/prontuário */}
+          <label
+            className={`flex items-start gap-3 p-3.5 rounded-lg border cursor-pointer transition-all ${
+              formData.identificacaoIndisponivel
+                ? 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-400'
+                : 'border-slate-200 bg-slate-50/70 hover:border-slate-300'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={formData.identificacaoIndisponivel}
+              onChange={(e) => handleToggleIdentificacaoIndisponivel(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300"
+            />
+            <div className="space-y-0.5">
+              <span className="text-sm font-medium text-slate-900 block">
+                Não foi possível identificar o paciente e/ou o número do prontuário
+              </span>
+              <span className="text-xs text-slate-500 block">
+                Remove a obrigatoriedade do nome do paciente e do número do prontuário. Sem prontuário, as fotos serão nomeadas automaticamente com o número do protocolo.
+              </span>
+            </div>
+          </label>
+
           {/* Pergunta 3: Paciente */}
           <div id="field-paciente" className="space-y-2">
-            <label htmlFor="input-paciente" className="block text-sm font-medium text-slate-900">
-              3. Paciente <span className="text-rose-600">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="input-paciente" className="block text-sm font-medium text-slate-900">
+                3. Paciente {!formData.identificacaoIndisponivel && <span className="text-rose-600">*</span>}
+              </label>
+              {formData.identificacaoIndisponivel && (
+                <span className="text-xs text-slate-400 font-normal">Opcional</span>
+              )}
+            </div>
             <input
               id="input-paciente"
               type="text"
-              placeholder="Nome completo do paciente"
+              placeholder={
+                formData.identificacaoIndisponivel
+                  ? 'Nome do paciente (opcional, se parcialmente identificável)'
+                  : 'Nome completo do paciente'
+              }
               value={formData.paciente}
               onChange={(e) => handleChange('paciente', e.target.value)}
               className={`w-full px-3.5 py-2.5 text-sm rounded-lg border ${
@@ -535,13 +719,22 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
 
           {/* Pergunta 4: Prontuário */}
           <div id="field-prontuario" className="space-y-2">
-            <label htmlFor="input-prontuario" className="block text-sm font-medium text-slate-900">
-              4. Prontuário <span className="text-rose-600">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="input-prontuario" className="block text-sm font-medium text-slate-900">
+                4. Prontuário {!formData.identificacaoIndisponivel && <span className="text-rose-600">*</span>}
+              </label>
+              {formData.identificacaoIndisponivel && (
+                <span className="text-xs text-slate-400 font-normal">Opcional</span>
+              )}
+            </div>
             <input
               id="input-prontuario"
               type="text"
-              placeholder="Número de identificação do prontuário (ex: 482910)"
+              placeholder={
+                formData.identificacaoIndisponivel
+                  ? 'Número do prontuário (opcional — se vazio, será usado o protocolo na foto)'
+                  : 'Número de identificação do prontuário (ex: 482910)'
+              }
               value={formData.prontuario}
               onChange={(e) => handleChange('prontuario', e.target.value)}
               className={`w-full px-3.5 py-2.5 text-sm font-mono rounded-lg border ${
@@ -555,69 +748,23 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             )}
           </div>
 
-          {/* Pergunta 5: Tipo do documento */}
-          <div id="field-tipoDocumento" className="space-y-2">
-            <label htmlFor="input-tipoDocumento" className="block text-sm font-medium text-slate-900">
-              5. Tipo do documento <span className="text-rose-600">*</span>
-            </label>
-            <p className="text-xs text-slate-500">
-              Informe o nome do documento em que se encontra o erro ou inconsistência.
-            </p>
-            <input
-              id="input-tipoDocumento"
-              type="text"
-              placeholder="Ex: Partograma, Evolução Médica, Sumário de Alta..."
-              value={formData.tipoDocumento}
-              onChange={(e) => handleChange('tipoDocumento', e.target.value)}
-              className={`w-full px-3.5 py-2.5 text-sm rounded-lg border ${
-                errors.tipoDocumento ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300 focus:ring-sky-500'
-              } focus:outline-hidden focus:ring-2`}
-            />
-
-            {/* Quick Suggestions for document types */}
-            <div className="pt-1">
-              <span className="text-[11px] text-slate-400 uppercase tracking-wide font-medium block mb-1.5">
-                Sugestões frequentes do hospital:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {SUGGESTED_DOCUMENTS.slice(0, 6).map((doc) => (
-                  <button
-                    key={doc}
-                    type="button"
-                    onClick={() => handleDocumentSuggestion(doc)}
-                    className={`text-xs px-2.5 py-1 rounded-md transition-colors border ${
-                      formData.tipoDocumento === doc
-                        ? 'bg-sky-100 text-sky-800 border-sky-300 font-medium'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {doc}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {errors.tipoDocumento && (
-              <p className="text-xs font-medium text-rose-600 pt-1">
-                {errors.tipoDocumento}
-              </p>
-            )}
-          </div>
-
-          {/* Pergunta 6: Tipo de ocorrência */}
-          <div id="field-tipoOcorrencia" className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
+          {/* Pergunta 5: Tipo de ocorrência (Múltipla escolha) */}
+          <div id="field-tiposOcorrencia" className="space-y-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-sm font-medium text-slate-900">
-                6. Tipo de ocorrência <span className="text-rose-600">*</span>
+                5. Tipo de ocorrência <span className="text-rose-600">*</span>
               </label>
               <span className="text-xs text-slate-400 font-normal">
-                Marcar apenas uma oval.
+                Pode marcar uma ou mais opções
               </span>
             </div>
 
             <div className="space-y-2">
               {OCCURRENCE_OPTIONS.map((opt) => {
-                const isSelected = formData.tipoOcorrencia === opt.label;
+                const isSelected = formData.tiposOcorrencia.includes(opt.label);
+                const detailErrorKey = `detalhe-${opt.label}`;
+                const detailError = errors[detailErrorKey];
+
                 return (
                   <div key={opt.label}>
                     <label
@@ -629,37 +776,39 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
                     >
                       <div className="flex items-center gap-3">
                         <input
-                          type="radio"
-                          name="tipoOcorrencia"
+                          type="checkbox"
+                          name="tiposOcorrencia"
                           value={opt.label}
                           checked={isSelected}
-                          onChange={() => handleChange('tipoOcorrencia', opt.label)}
-                          className="h-4 w-4 text-sky-600 focus:ring-sky-500 border-slate-300"
+                          onChange={() => handleToggleOccurrence(opt.label)}
+                          className="h-4 w-4 rounded text-sky-600 focus:ring-sky-500 border-slate-300"
                         />
                         <span className="text-sm font-medium text-slate-900">
                           {opt.label}
                         </span>
                       </div>
-                      <span className="text-[11px] text-slate-400 font-normal ml-2 text-right shrink-0">
-                        {opt.nextStep}
-                      </span>
+                      {opt.openField && (
+                        <span className="text-[11px] text-slate-400 font-normal ml-2 text-right shrink-0">
+                          Especificar documento(s)
+                        </span>
+                      )}
                     </label>
 
-                    {/* Campo de texto se 'Outro' estiver selecionado */}
-                    {opt.label === 'Outro' && isSelected && (
-                      <div className="mt-2 ml-7 pl-1">
+                    {/* Campo aberto para opções que exigem especificação */}
+                    {opt.openField && isSelected && (
+                      <div id={`field-${detailErrorKey}`} className="mt-2 ml-7 pl-1">
                         <input
                           type="text"
-                          placeholder="Especifique a ocorrência..."
-                          value={formData.tipoOcorrenciaOutro}
-                          onChange={(e) => handleChange('tipoOcorrenciaOutro', e.target.value)}
-                          className={`w-full px-3 py-2 text-sm rounded-lg border ${
-                            errors.tipoOcorrenciaOutro ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300 focus:ring-sky-500'
+                          placeholder={opt.openField.placeholder}
+                          value={formData.ocorrenciasDetalhes[opt.label] || ''}
+                          onChange={(e) => handleOccurrenceDetailChange(opt.label, e.target.value)}
+                          className={`w-full px-3 py-2 text-sm bg-white rounded-lg border ${
+                            detailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300 focus:ring-sky-500'
                           } focus:outline-hidden focus:ring-2`}
                         />
-                        {errors.tipoOcorrenciaOutro && (
+                        {detailError && (
                           <p className="text-xs font-medium text-rose-600 mt-1">
-                            {errors.tipoOcorrenciaOutro}
+                            {detailError}
                           </p>
                         )}
                       </div>
@@ -669,24 +818,22 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
               })}
             </div>
 
-            {errors.tipoOcorrencia && (
+            {errors.tiposOcorrencia && (
               <p className="text-xs font-medium text-rose-600 pt-1">
-                {errors.tipoOcorrencia}
+                {errors.tiposOcorrencia}
               </p>
             )}
           </div>
         </div>
 
         {/* ========================================================
-            SEÇÃO 3: DESCRIÇÃO DETALHADA DO ERRO OU INCONSISTÊNCIA (Pergunta 7)
-            Lógica: obrigatória para Rasura, Documento danificado ou Outro.
-            Se for folha avulsa ou DNV, o formulário original pula para a 8.
+            SEÇÃO 3: DESCRIÇÃO DETALHADA DO ERRO OU INCONSISTÊNCIA (Pergunta 6)
         ======================================================== */}
-        <div 
-          id="field-descricao" 
+        <div
+          id="field-descricao"
           className={`bg-white rounded-xl border shadow-xs p-6 sm:p-7 space-y-4 transition-all ${
-            isQuestion7Skipped 
-              ? 'border-slate-200 bg-slate-50/60 opacity-80' 
+            isDescriptionOptional
+              ? 'border-slate-200 bg-slate-50/60 opacity-85'
               : 'border-slate-200'
           }`}
         >
@@ -700,9 +847,9 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
                 Informe como é e indique a localização do erro ou inconsistência.
               </p>
             </div>
-            {isQuestion7Skipped && (
+            {isDescriptionOptional && (
               <span className="text-xs bg-slate-200/80 text-slate-600 px-2.5 py-1 rounded-md self-start sm:self-auto font-normal">
-                Pula para pergunta 8 (Opcional)
+                Opcional para as ocorrências marcadas
               </span>
             )}
           </div>
@@ -710,18 +857,18 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label htmlFor="input-descricao" className="block text-sm font-medium text-slate-900">
-                7. Descrição {isQuestion7Required && <span className="text-rose-600">*</span>}
+                6. Descrição {isDescriptionRequired && <span className="text-rose-600">*</span>}
               </label>
               <span className="text-xs text-slate-400 font-normal">
-                Pular para a pergunta 8
+                {isDescriptionRequired ? 'Preenchimento obrigatório' : 'Opcional'}
               </span>
             </div>
 
-            {isQuestion7Skipped && (
+            {isDescriptionOptional && (
               <div className="p-2.5 rounded-lg bg-slate-100 text-xs text-slate-600 flex items-center gap-2 mb-2">
                 <Info className="w-4 h-4 text-slate-400 shrink-0" />
                 <span>
-                  Para tipos como <strong>{formData.tipoOcorrencia}</strong>, o preenchimento da descrição é opcional, seguindo o fluxo do questionário.
+                  Para as ocorrências selecionadas (<strong>{formData.tiposOcorrencia.join(', ')}</strong>), a descrição complementar é opcional.
                 </span>
               </div>
             )}
@@ -746,7 +893,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
         </div>
 
         {/* ========================================================
-            SEÇÃO 4: REGISTRO FOTOGRÁFICO & DATA (Perguntas 8 e 9)
+            SEÇÃO 4: REGISTRO FOTOGRÁFICO & DATA (Perguntas 7 e 8)
         ======================================================== */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 sm:p-7 space-y-6">
           <div className="border-b border-slate-100 pb-3">
@@ -759,11 +906,11 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             </p>
           </div>
 
-          {/* Pergunta 8: Foto */}
+          {/* Pergunta 7: Fotos */}
           <div id="field-foto" className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="block text-sm font-medium text-slate-900">
-                8. Fotos do erro ou inconsistência <span className="text-rose-600">*</span>
+                7. Fotos do erro ou inconsistência <span className="text-rose-600">*</span>
               </label>
               <span className="text-xs text-slate-400 font-normal">
                 {formData.fotos.length === 0
@@ -775,6 +922,7 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             <PhotoCapture
               photos={formData.fotos}
               prontuario={formData.prontuario}
+              protocolNumber={pendingProtocol || nextProtocol}
               onChange={(nextFotos) => {
                 handleChange('fotos', nextFotos);
                 if (errors.foto && nextFotos.length > 0) {
@@ -789,11 +937,11 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
             />
           </div>
 
-          {/* Pergunta 9: Data da Identificação */}
+          {/* Pergunta 8: Data da Identificação */}
           <div id="field-dataIdentificacao" className="space-y-2 pt-2 border-t border-slate-100">
             <div className="flex items-center justify-between">
               <label htmlFor="input-dataIdentificacao" className="block text-sm font-medium text-slate-900">
-                9. Data da Identificação do Problema <span className="text-rose-600">*</span>
+                8. Data da Identificação do Problema <span className="text-rose-600">*</span>
               </label>
               <span className="text-xs text-slate-400 font-normal">
                 Exemplo: 7 de janeiro de 2019
