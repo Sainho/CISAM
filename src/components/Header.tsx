@@ -1,14 +1,20 @@
 import React from 'react';
-import { PlusCircle, BarChart2, ClipboardList, ExternalLink, FolderLock } from 'lucide-react';
+import { PlusCircle, BarChart2, ClipboardList, ExternalLink, FolderLock, Lock } from 'lucide-react';
 import { CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
 interface HeaderProps {
   currentTab: 'form' | 'records' | 'stats';
   onSelectTab: (tab: 'form' | 'records' | 'stats') => void;
   recordCount: number;
+  isChiefAuthenticated?: boolean;
 }
 
-export const Header: React.FC<HeaderProps> = ({ currentTab, onSelectTab, recordCount }) => {
+export const Header: React.FC<HeaderProps> = ({
+  currentTab,
+  onSelectTab,
+  recordCount,
+  isChiefAuthenticated = false,
+}) => {
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -45,6 +51,11 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onSelectTab, recordC
           <button
             type="button"
             onClick={() => onSelectTab('records')}
+            title={
+              isChiefAuthenticated
+                ? 'Acesso aos Registros autorizado pela coordenação'
+                : 'Acesso restrito à chefia (LGPD)'
+            }
             className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
               currentTab === 'records'
                 ? 'bg-slate-900 text-white shadow-xs'
@@ -53,15 +64,23 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onSelectTab, recordC
           >
             <ClipboardList className="w-3.5 h-3.5" />
             <span>Registros</span>
-            <span
-              className={`text-xs px-1.5 py-0.2 rounded-full tabular-nums ${
-                currentTab === 'records'
-                  ? 'bg-slate-700 text-slate-100'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {recordCount}
-            </span>
+            {!isChiefAuthenticated ? (
+              <Lock
+                className={`w-3 h-3 ${
+                  currentTab === 'records' ? 'text-amber-300' : 'text-amber-600'
+                }`}
+              />
+            ) : (
+              <span
+                className={`text-xs px-1.5 py-0.2 rounded-full tabular-nums ${
+                  currentTab === 'records'
+                    ? 'bg-slate-700 text-slate-100'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {recordCount}
+              </span>
+            )}
           </button>
 
           <button
