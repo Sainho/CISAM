@@ -1,6 +1,7 @@
 import { APPS_SCRIPT_UPLOAD_URL, isDriveUploadConfigured } from './googleDrive';
 
 export const CHIEF_NAME = 'Suzemires Márcia Lopes Sobral Barbosa da Silva';
+export const CHIEF_ROLE = 'Coordenadora do Controle e Avaliação';
 export const CHIEF_SHORT_NAME = 'Suzemires Márcia';
 export const CHIEF_EMAIL = 'suzemires.marcia@upe.br';
 export const SENDER_EMAIL = 'controleavaliacao.cisam@upe.br';
@@ -17,7 +18,12 @@ export interface ChiefAuthStatusResponse {
   ok: boolean;
   chiefAuthSupported: boolean;
   passwordConfigured: boolean;
+  passwordSetAt?: string | null;
+  setupEmailSentAt?: string | null;
+  setupTokenPending?: boolean;
+  confirmEmailSentAt?: string | null;
   chiefName?: string;
+  chiefRole?: string;
   chiefEmail?: string;
   senderEmail?: string;
   needsScriptUpdate?: boolean;
@@ -79,7 +85,12 @@ export async function getChiefAuthStatus(): Promise<ChiefAuthStatusResponse> {
       ok: Boolean(data.ok),
       chiefAuthSupported: Boolean(data.chiefAuthSupported),
       passwordConfigured: Boolean(data.passwordConfigured),
+      passwordSetAt: data.passwordSetAt || null,
+      setupEmailSentAt: data.setupEmailSentAt || null,
+      setupTokenPending: Boolean(data.setupTokenPending),
+      confirmEmailSentAt: data.confirmEmailSentAt || null,
       chiefName: data.chiefName || CHIEF_NAME,
+      chiefRole: data.chiefRole || CHIEF_ROLE,
       chiefEmail: data.chiefEmail || CHIEF_EMAIL,
       senderEmail: data.senderEmail || SENDER_EMAIL,
       error: data.error,
@@ -89,7 +100,7 @@ export async function getChiefAuthStatus(): Promise<ChiefAuthStatusResponse> {
       ok: false,
       chiefAuthSupported: false,
       passwordConfigured: false,
-      error: err?.message || 'Não foi possível verificar o status da senha da chefia.',
+      error: err?.message || 'Não foi possível verificar o status da senha da coordenação.',
     };
   }
 }
@@ -99,6 +110,7 @@ export async function sendChiefSetupEmail(): Promise<{
   message?: string;
   sentTo?: string;
   sentFrom?: string;
+  sentAt?: string;
   needsScriptUpdate?: boolean;
   error?: string;
 }> {
@@ -107,6 +119,7 @@ export async function sendChiefSetupEmail(): Promise<{
     message?: string;
     sentTo?: string;
     sentFrom?: string;
+    sentAt?: string;
     error?: string;
   }>({
     action: 'sendChiefSetupEmail',
@@ -133,6 +146,7 @@ export async function sendChiefSetupEmail(): Promise<{
     message: data.message,
     sentTo: data.sentTo || CHIEF_EMAIL,
     sentFrom: data.sentFrom || SENDER_EMAIL,
+    sentAt: data.sentAt || new Date().toISOString(),
   };
 }
 

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   CHIEF_NAME,
+  CHIEF_ROLE,
   CHIEF_EMAIL,
   SENDER_EMAIL,
   FORM_ACCESS_URL,
@@ -153,17 +154,17 @@ export const ChiefPasswordSetup: React.FC<ChiefPasswordSetupProps> = ({
                 Hospital CISAM · Universidade de Pernambuco
               </span>
               <h1 className="text-lg font-bold leading-snug mt-0.5">
-                Criação de Senha da Chefia
+                Criação de Senha da Coordenação
               </h1>
             </div>
           </div>
         </div>
 
         <div className="p-6 space-y-5">
-          {/* Authorized Chief Card */}
+          {/* Authorized Coordinator Card */}
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
             <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 block">
-              Chefia do Controle e Avaliação
+              {CHIEF_ROLE}
             </span>
             <p className="text-sm font-semibold text-slate-900">{CHIEF_NAME}</p>
             <p className="text-slate-500 font-mono text-[11px]">{CHIEF_EMAIL}</p>

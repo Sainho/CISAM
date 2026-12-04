@@ -21,6 +21,7 @@ import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } f
 import { getRecordPhotos, getRecordOccurrences, getOccurrenceDetail, updateRecordPhotos } from '../utils/storage';
 import {
   CHIEF_NAME,
+  CHIEF_ROLE,
   CHIEF_SHORT_NAME,
   CHIEF_EMAIL,
   SENDER_EMAIL,
@@ -111,7 +112,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
 
       // Sessão expirada ou revogada no servidor
       onChiefLock();
-      setAuthError('Sessão da chefia expirada. Informe a senha novamente.');
+      setAuthError('Sessão da coordenação expirada. Informe a senha novamente.');
     }
 
     setPendingStatus(targetStatus);
@@ -124,7 +125,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
     setEmailFeedback(null);
 
     if (!chiefPassword) {
-      setAuthError('Digite a senha da chefia do Controle e Avaliação.');
+      setAuthError(`Digite a senha da ${CHIEF_ROLE}.`);
       return;
     }
 
@@ -137,7 +138,10 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
             ok: true,
             chiefAuthSupported: true,
             passwordConfigured: false,
+            setupEmailSentAt: prev?.setupEmailSentAt || null,
+            setupTokenPending: prev?.setupTokenPending || false,
             chiefName: prev?.chiefName || CHIEF_NAME,
+            chiefRole: prev?.chiefRole || CHIEF_ROLE,
             chiefEmail: prev?.chiefEmail || CHIEF_EMAIL,
             senderEmail: prev?.senderEmail || SENDER_EMAIL,
           }));
@@ -165,7 +169,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
         setPendingStatus(null);
       }
     } catch (err: any) {
-      setAuthError(err?.message || 'Erro ao validar a senha da chefia.');
+      setAuthError(err?.message || 'Erro ao validar a senha da coordenação.');
     } finally {
       setVerifyingPassword(false);
     }
@@ -191,8 +195,31 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
         return;
       }
 
+      const sentAt = res.sentAt || new Date().toISOString();
+      setAuthStatus((prev) => ({
+        ok: true,
+        chiefAuthSupported: true,
+        passwordConfigured: prev?.passwordConfigured || false,
+        passwordSetAt: prev?.passwordSetAt || null,
+        setupEmailSentAt: sentAt,
+        setupTokenPending: true,
+        confirmEmailSentAt: prev?.confirmEmailSentAt || null,
+        chiefName: prev?.chiefName || CHIEF_NAME,
+        chiefRole: prev?.chiefRole || CHIEF_ROLE,
+        chiefEmail: prev?.chiefEmail || CHIEF_EMAIL,
+        senderEmail: res.sentFrom || prev?.senderEmail || SENDER_EMAIL,
+      }));
+
+      const formattedTime = new Date(sentAt).toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
       setEmailFeedback(
-        `Link de criação de senha enviado de ${res.sentFrom || SENDER_EMAIL} para ${res.sentTo || CHIEF_EMAIL}.`
+        `E-mail enviado em ${formattedTime} de ${res.sentFrom || SENDER_EMAIL} para ${res.sentTo || CHIEF_EMAIL} (registrado na pasta Enviados de ${SENDER_EMAIL}).`
       );
     } catch (err: any) {
       setAuthError(err?.message || 'Erro ao enviar o e-mail de criação de senha.');
@@ -323,7 +350,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
         {/* Modal Printable Content */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 print:p-0 print:overflow-visible">
           
-          {/* Status selector (exclusivo da Chefia do Controle e Avaliação via senha) */}
+          {/* Status selector (exclusivo da Coordenadora do Controle e Avaliação via senha) */}
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3 print:hidden">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="space-y-0.5">
@@ -333,17 +360,17 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                   {isSessionActive ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium">
                       <Unlock className="w-3 h-3" />
-                      Chefia autenticada ({CHIEF_SHORT_NAME})
+                      Coordenadora autenticada ({CHIEF_SHORT_NAME})
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
                       <Lock className="w-3 h-3" />
-                      Restrito à Chefia
+                      Restrito à Coordenação
                     </span>
                   )}
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Alteração permitida apenas pela chefia do Controle e Avaliação ({CHIEF_NAME}) mediante senha.
+                  Alteração permitida apenas pela {CHIEF_ROLE} ({CHIEF_NAME}) mediante senha.
                 </p>
               </div>
 
@@ -399,7 +426,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                     title={
                       isSessionActive
                         ? `Alterar status para ${st}`
-                        : `Clique para autenticar com a senha da chefia e alterar para ${st}`
+                        : `Clique para autenticar com a senha da ${CHIEF_ROLE} e alterar para ${st}`
                     }
                   >
                     {!isSessionActive && !isCurrent && <Lock className="w-3 h-3 text-slate-400" />}
@@ -415,12 +442,12 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
               )}
             </div>
 
-            {/* Painel inline de autenticação da chefia */}
+            {/* Painel inline de autenticação da Coordenadora */}
             {showAuthPanel && !isSessionActive && (
               <div className="pt-3 border-t border-slate-200 space-y-3">
                 {pendingStatus && (
                   <p className="text-xs text-slate-700">
-                    Informe a senha da chefia para alterar o status para{' '}
+                    Informe a senha da {CHIEF_ROLE} para alterar o status para{' '}
                     <strong className="text-sky-800">{pendingStatus}</strong>:
                   </p>
                 )}
@@ -428,7 +455,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                 {loadingAuthStatus ? (
                   <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-700" />
-                    <span>Verificando configuração da senha da chefia...</span>
+                    <span>Verificando situação da senha da coordenação...</span>
                   </div>
                 ) : authStatus?.needsScriptUpdate ? (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
@@ -442,10 +469,25 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                 ) : authStatus && !authStatus.passwordConfigured ? (
                   <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg space-y-2.5 text-xs text-sky-950">
                     <p>
-                      A senha da chefia (<strong>{CHIEF_NAME}</strong>) ainda não foi definida. Envie o link de criação de senha de{' '}
+                      A senha da {CHIEF_ROLE} (<strong>{CHIEF_NAME}</strong>) ainda não foi definida. Envie o link de criação de senha de{' '}
                       <span className="font-mono font-semibold">{SENDER_EMAIL}</span> para{' '}
                       <span className="font-mono font-semibold">{CHIEF_EMAIL}</span>.
                     </p>
+                    {authStatus.setupEmailSentAt && (
+                      <p className="text-[11px] text-sky-800 bg-white/80 border border-sky-200 rounded-md px-2.5 py-1.5">
+                        Último link enviado em{' '}
+                        <strong>
+                          {new Date(authStatus.setupEmailSentAt).toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </strong>{' '}
+                        ({authStatus.setupTokenPending ? 'aguardando definição da senha' : 'link expirado'}).
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={handleSendSetupEmail}
@@ -460,7 +502,11 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                       ) : (
                         <>
                           <Mail className="w-3.5 h-3.5" />
-                          <span>Enviar link de criação de senha para {CHIEF_EMAIL}</span>
+                          <span>
+                            {authStatus.setupEmailSentAt
+                              ? `Reenviar link de criação de senha para ${CHIEF_EMAIL}`
+                              : `Enviar link de criação de senha para ${CHIEF_EMAIL}`}
+                          </span>
                         </>
                       )}
                     </button>
@@ -476,7 +522,7 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                             setChiefPassword(e.target.value);
                             if (authError) setAuthError(null);
                           }}
-                          placeholder="Digite a senha da chefia"
+                          placeholder="Digite a senha da Coordenadora"
                           autoComplete="current-password"
                           className="w-full pl-3 pr-9 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500"
                         />
@@ -507,6 +553,20 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                         )}
                       </button>
                     </div>
+
+                    {authStatus?.passwordSetAt && (
+                      <p className="text-[11px] text-emerald-700">
+                        ✓ Senha definida pela coordenação em{' '}
+                        {new Date(authStatus.passwordSetAt).toLocaleString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                        {authStatus.confirmEmailSentAt ? ' (e-mail de confirmação enviado).' : '.'}
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="text-slate-500">

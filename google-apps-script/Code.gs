@@ -18,6 +18,7 @@ var FOLDER_ID = '1LDHL1JPMdMY-5QXLfQbhV68cSfVqT4sHTvyAF0CTKXVEvXmu8p6mH3vr4Vb6fb
 var APP_PUBLIC_URL = 'https://cisam.vercel.app/';
 
 var CHIEF_NAME = 'Suzemires Márcia Lopes Sobral Barbosa da Silva';
+var CHIEF_ROLE = 'Coordenadora do Controle e Avaliação';
 var CHIEF_EMAIL = 'suzemires.marcia@upe.br';
 var SENDER_EMAIL = 'controleavaliacao.cisam@upe.br';
 var SENDER_NAME = 'Controle e Avaliação - CISAM/UPE';
@@ -36,6 +37,8 @@ var PROP_PASSWORD_HASH = 'CHIEF_PASSWORD_HASH';
 var PROP_PASSWORD_SET_AT = 'CHIEF_PASSWORD_SET_AT';
 var PROP_SETUP_TOKEN_HASH = 'CHIEF_SETUP_TOKEN_HASH';
 var PROP_SETUP_TOKEN_EXP = 'CHIEF_SETUP_TOKEN_EXP';
+var PROP_SETUP_EMAIL_SENT_AT = 'CHIEF_SETUP_EMAIL_SENT_AT';
+var PROP_CONFIRM_EMAIL_SENT_AT = 'CHIEF_CONFIRM_EMAIL_SENT_AT';
 var PROP_LAST_EMAIL_AT = 'CHIEF_LAST_EMAIL_AT';
 var PROP_SESSION_HASH = 'CHIEF_SESSION_HASH';
 var PROP_SESSION_EXP = 'CHIEF_SESSION_EXP';
@@ -43,19 +46,7 @@ var PROP_FAILED_ATTEMPTS = 'CHIEF_FAILED_ATTEMPTS';
 var PROP_LOCKOUT_UNTIL = 'CHIEF_LOCKOUT_UNTIL';
 
 function doGet() {
-  var props = PropertiesService.getScriptProperties();
-  var hasPassword = Boolean(props.getProperty(PROP_PASSWORD_HASH));
-  return createJsonResponse({
-    ok: true,
-    service: 'CISAM Drive Photo Uploader & Chief Auth',
-    version: '2.0',
-    folderId: FOLDER_ID,
-    chiefAuthSupported: true,
-    passwordConfigured: hasPassword,
-    chiefName: CHIEF_NAME,
-    chiefEmail: CHIEF_EMAIL,
-    senderEmail: SENDER_EMAIL,
-  });
+  return createJsonResponse(buildAuthStatusPayload(true));
 }
 
 function doPost(e) {
@@ -136,20 +127,41 @@ function handleUploadPhoto(payload) {
 }
 
 /* ============================================================================
-   2. AUTENTICAÇÃO DA CHEFIA DO CONTROLE E AVALIAÇÃO & ENVIO DE E-MAILS
+   2. AUTENTICAÇÃO DA COORDENADORA DO CONTROLE E AVALIAÇÃO & ENVIO DE E-MAILS
 ============================================================================ */
 
-function handleGetChiefAuthStatus() {
+function buildAuthStatusPayload(includeServiceMeta) {
   var props = PropertiesService.getScriptProperties();
   var hasPassword = Boolean(props.getProperty(PROP_PASSWORD_HASH));
-  return createJsonResponse({
+  var setupHash = props.getProperty(PROP_SETUP_TOKEN_HASH);
+  var setupExp = Number(props.getProperty(PROP_SETUP_TOKEN_EXP) || '0');
+  var setupTokenPending = Boolean(setupHash && setupExp && Date.now() <= setupExp);
+
+  var base = {
     ok: true,
     chiefAuthSupported: true,
     passwordConfigured: hasPassword,
+    passwordSetAt: props.getProperty(PROP_PASSWORD_SET_AT) || null,
+    setupEmailSentAt: props.getProperty(PROP_SETUP_EMAIL_SENT_AT) || null,
+    setupTokenPending: setupTokenPending,
+    confirmEmailSentAt: props.getProperty(PROP_CONFIRM_EMAIL_SENT_AT) || null,
     chiefName: CHIEF_NAME,
+    chiefRole: CHIEF_ROLE,
     chiefEmail: CHIEF_EMAIL,
     senderEmail: SENDER_EMAIL,
-  });
+  };
+
+  if (includeServiceMeta) {
+    base.service = 'CISAM Drive Photo Uploader & Chief Auth';
+    base.version = '2.1';
+    base.folderId = FOLDER_ID;
+  }
+
+  return base;
+}
+
+function handleGetChiefAuthStatus() {
+  return createJsonResponse(buildAuthStatusPayload(false));
 }
 
 function handleSendChiefSetupEmail() {
@@ -168,20 +180,22 @@ function handleSendChiefSetupEmail() {
   var rawToken = generateSecureToken();
   var tokenHash = sha256Hex(rawToken);
   var expiresAt = now + SETUP_TOKEN_TTL_MS;
+  var sentAtIso = new Date(now).toISOString();
 
   props.setProperties({
     CHIEF_SETUP_TOKEN_HASH: tokenHash,
     CHIEF_SETUP_TOKEN_EXP: String(expiresAt),
+    CHIEF_SETUP_EMAIL_SENT_AT: sentAtIso,
     CHIEF_LAST_EMAIL_AT: String(now),
   });
 
   var setupLink = APP_PUBLIC_URL + '?definir-senha=' + encodeURIComponent(rawToken);
-  var subject = 'CISAM/UPE - Criação de Senha da Chefia (Controle e Avaliação)';
+  var subject = 'CISAM/UPE - Criação de Senha (' + CHIEF_ROLE + ')';
 
   var textBody = [
     'Olá, ' + CHIEF_NAME + ',',
     '',
-    'Foi solicitada a criação da senha exclusiva da Chefia do Controle e Avaliação para autorização de alteração de status nos registros de inconsistências em prontuários do CISAM/UPE.',
+    'Foi solicitada a criação da senha exclusiva da ' + CHIEF_ROLE + ' para autorização de alteração de status nos registros de inconsistências em prontuários do CISAM/UPE.',
     '',
     'Acesse o link abaixo para definir e confirmar sua senha (com pelo menos 6 caracteres quaisquer):',
     setupLink,
@@ -197,13 +211,13 @@ function handleSendChiefSetupEmail() {
     '<div style="font-family: Arial, Helvetica, sans-serif; color: #1e293b; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">' +
     '  <div style="background: #0369a1; color: #ffffff; padding: 20px 24px;">' +
     '    <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.9;">Hospital CISAM · Universidade de Pernambuco</div>' +
-    '    <h2 style="margin: 6px 0 0 0; font-size: 18px;">Criação de Senha — Chefia do Controle e Avaliação</h2>' +
+    '    <h2 style="margin: 6px 0 0 0; font-size: 18px;">Criação de Senha — ' + escapeHtml(CHIEF_ROLE) + '</h2>' +
     '  </div>' +
     '  <div style="padding: 24px; line-height: 1.6; font-size: 14px;">' +
     '    <p style="margin-top: 0;">Prezada <strong>' + escapeHtml(CHIEF_NAME) + '</strong>,</p>' +
     '    <p>Para autorizar a alteração de status na visualização de detalhes e comprovante do sistema de registros de prontuários do CISAM, clique no botão abaixo para criar e confirmar sua senha (mínimo de 6 caracteres quaisquer):</p>' +
     '    <p style="text-align: center; margin: 28px 0;">' +
-    '      <a href="' + escapeHtml(setupLink) + '" style="display: inline-block; background: #0369a1; color: #ffffff; text-decoration: none; font-weight: bold; padding: 12px 24px; border-radius: 8px; font-size: 14px;">Criar Senha da Chefia</a>' +
+    '      <a href="' + escapeHtml(setupLink) + '" style="display: inline-block; background: #0369a1; color: #ffffff; text-decoration: none; font-weight: bold; padding: 12px 24px; border-radius: 8px; font-size: 14px;">Criar Senha da Coordenação</a>' +
     '    </p>' +
     '    <p style="font-size: 12px; color: #475569;">Caso o botão não funcione, copie e cole o endereço abaixo no navegador:<br/>' +
     '      <a href="' + escapeHtml(setupLink) + '" style="color: #0369a1; word-break: break-all;">' + escapeHtml(setupLink) + '</a>' +
@@ -221,6 +235,7 @@ function handleSendChiefSetupEmail() {
     ok: true,
     sentTo: CHIEF_EMAIL,
     sentFrom: actualSender,
+    sentAt: sentAtIso,
     message: 'E-mail com link de criação de senha enviado para ' + CHIEF_EMAIL + '.',
   });
 }
@@ -301,7 +316,7 @@ function handleSetChiefPassword(payload) {
   var textBody = [
     'Olá, ' + CHIEF_NAME + ',',
     '',
-    'Sua senha da Chefia do Controle e Avaliação foi definida com sucesso.',
+    'Sua senha da ' + CHIEF_ROLE + ' foi definida com sucesso.',
     '',
     'Link de acesso ao formulário:',
     APP_PUBLIC_URL,
@@ -320,11 +335,11 @@ function handleSetChiefPassword(payload) {
     '<div style="font-family: Arial, Helvetica, sans-serif; color: #1e293b; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">' +
     '  <div style="background: #047857; color: #ffffff; padding: 20px 24px;">' +
     '    <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.9;">Hospital CISAM · Universidade de Pernambuco</div>' +
-    '    <h2 style="margin: 6px 0 0 0; font-size: 18px;">Senha da Chefia Definida com Sucesso</h2>' +
+    '    <h2 style="margin: 6px 0 0 0; font-size: 18px;">Senha da Coordenação Definida com Sucesso</h2>' +
     '  </div>' +
     '  <div style="padding: 24px; line-height: 1.6; font-size: 14px;">' +
     '    <p style="margin-top: 0;">Prezada <strong>' + escapeHtml(CHIEF_NAME) + '</strong>,</p>' +
-    '    <p>Sua senha exclusiva da Chefia do Controle e Avaliação foi cadastrada. Abaixo estão seus dados de acesso:</p>' +
+    '    <p>Sua senha exclusiva de <strong>' + escapeHtml(CHIEF_ROLE) + '</strong> foi cadastrada. Abaixo estão seus dados de acesso:</p>' +
     '    <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 16px; margin: 20px 0;">' +
     '      <div style="margin-bottom: 12px;">' +
     '        <div style="font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: bold;">Link de acesso ao formulário</div>' +
@@ -346,6 +361,7 @@ function handleSetChiefPassword(payload) {
     '</div>';
 
   var actualSender = sendSectorEmail(CHIEF_EMAIL, subject, textBody, htmlBody);
+  props.setProperty(PROP_CONFIRM_EMAIL_SENT_AT, new Date().toISOString());
 
   return createJsonResponse({
     ok: true,
@@ -376,13 +392,13 @@ function handleVerifyChiefPassword(payload) {
     return createJsonResponse({
       ok: false,
       passwordConfigured: false,
-      error: 'A senha da chefia ainda não foi criada. Solicite o envio do link de criação para ' + CHIEF_EMAIL + '.',
+      error: 'A senha da ' + CHIEF_ROLE + ' ainda não foi criada. Solicite o envio do link de criação para ' + CHIEF_EMAIL + '.',
     });
   }
 
   var password = typeof payload.password === 'string' ? payload.password : '';
   if (!password) {
-    return createJsonResponse({ ok: false, error: 'Informe a senha da chefia.' });
+    return createJsonResponse({ ok: false, error: 'Informe a senha da ' + CHIEF_ROLE + '.' });
   }
 
   var candidateHash = hashPassword(password, storedSalt);
