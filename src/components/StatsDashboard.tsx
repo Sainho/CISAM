@@ -1,16 +1,22 @@
-import React from 'react';
-import { 
-  Building2, 
-  AlertTriangle, 
-  FileCheck2, 
-  PieChart, 
-  ShieldAlert, 
-  BarChart3, 
+import React, { useMemo, useState } from 'react';
+import {
+  Printer,
   FileSpreadsheet,
-  ArrowRight
+  Filter,
+  RotateCcw,
+  PlusCircle,
+  ClipboardList,
+  Target,
 } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
-import { exportRecordsToCSV, getRecordOccurrences } from '../utils/storage';
+import { exportRecordsToCSV } from '../utils/storage';
+import {
+  ReportFilters,
+  extractFilterOptions,
+  filterRecordsForReport,
+  buildExecutiveReportData,
+} from '../utils/executiveReport';
+import { ExecutiveIndicatorReport } from './ExecutiveIndicatorReport';
 
 interface StatsDashboardProps {
   records: ProntuarioRecord[];
@@ -18,191 +24,299 @@ interface StatsDashboardProps {
   onNavigateToForm: () => void;
 }
 
+const DEFAULT_FILTERS: ReportFilters = {
+  periodMode: 'all',
+  selectedMonth: '',
+  startDate: '',
+  endDate: '',
+  dimension1: 'all',
+  dimension2: 'all',
+  statusFilter: 'all',
+  targetPct: 80,
+};
+
+function formatMonthOption(ym: string): string {
+  const [year, month] = ym.split('-');
+  const names = [
+    'Janeiro',
+    'Fevereiro',
+    'Março',
+    'Abril',
+    'Maio',
+    'Junho',
+    'Julho',
+    'Agosto',
+    'Setembro',
+    'Outubro',
+    'Novembro',
+    'Dezembro',
+  ];
+  const idx = parseInt(month, 10) - 1;
+  return idx >= 0 && idx < 12 ? `${names[idx]} / ${year}` : ym;
+}
+
 export const StatsDashboard: React.FC<StatsDashboardProps> = ({
   records,
   onNavigateToRecords,
   onNavigateToForm,
 }) => {
-  const total = records.length;
+  const [filters, setFilters] = useState<ReportFilters>(DEFAULT_FILTERS);
 
-  // Breakdown by location
-  const byLocation = records.reduce((acc, r) => {
-    acc[r.localizacao] = (acc[r.localizacao] || 0) + 1;
-    return acc;
-  }, {} as Record<string, number>);
+  const filterOptions = useMemo(() => extractFilterOptions(records), [records]);
 
-  // Breakdown by occurrence (supports multiple occurrences per record)
-  const byOccurrence = records.reduce((acc, r) => {
-    for (const occ of getRecordOccurrences(r)) {
-      acc[occ] = (acc[occ] || 0) + 1;
-    }
-    return acc;
-  }, {} as Record<string, number>);
+  const filteredRecords = useMemo(
+    () => filterRecordsForReport(records, filters),
+    [records, filters]
+  );
 
-  // Specific occurrence counts
-  const dnvCount = records.filter((r) =>
-    getRecordOccurrences(r).some((occ) => occ.startsWith('DNV'))
-  ).length;
-  const rasuraCount = records.filter((r) =>
-    getRecordOccurrences(r).includes('Rasura')
-  ).length;
-  const danificadoCount = records.filter((r) =>
-    getRecordOccurrences(r).includes('Documento danificado ou rasgado')
-  ).length;
-  const folhaAvulsaCount = records.filter((r) =>
-    getRecordOccurrences(r).includes('Folha avulsa sem protocolar')
-  ).length;
+  const reportModel = useMemo(
+    () => buildExecutiveReportData(records, filters),
+    [records, filters]
+  );
 
-  const sortedLocations = Object.entries(byLocation).sort((a, b) => b[1] - a[1]);
-  const sortedOccurrences = Object.entries(byOccurrence).sort((a, b) => b[1] - a[1]);
+  const hasActiveFilters =
+    filters.periodMode !== 'all' ||
+    filters.dimension1 !== 'all' ||
+    filters.dimension2 !== 'all' ||
+    filters.statusFilter !== 'all' ||
+    filters.targetPct !== 80;
+
+  const handlePrintPdf = () => {
+    window.print();
+  };
+
+  const handleExportCsv = () => {
+    exportRecordsToCSV(filteredRecords);
+  };
+
+  const handleResetFilters = () => {
+    setFilters(DEFAULT_FILTERS);
+  };
 
   return (
-    <div className="max-w-5xl mx-auto py-6 sm:py-8 px-4 space-y-6">
-      {/* Banner */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <span className="text-xs font-semibold uppercase tracking-wider text-sky-700">
-            Painel Gerencial · Controle e Avaliação
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-            Indicadores de Qualidade dos Prontuários
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Monitoramento de não-conformidades documentais no CISAM para a Comissão de Revisão de Prontuários (CRP).
-          </p>
+    <div className="executive-a4-wrapper max-w-[920px] mx-auto py-5 sm:py-7 px-3 sm:px-4 space-y-5">
+      {/* Barra Superior de Controles e Filtros Dinâmicos (oculta na impressão PDF) */}
+      <div className="print:hidden bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div>
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#2B5B84]">
+              Relatório Executivo A4 · Base Dinâmica
+            </span>
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 mt-0.5">
+              Gerador de Relatório de Indicadores
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Os 6 blocos, gráficos, metas e mapa de calor abaixo são recalculados automaticamente conforme os filtros ativos.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="px-3.5 py-2 text-xs font-semibold text-white bg-[#1B365D] hover:bg-[#2B5B84] rounded-lg shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Imprimir / Salvar PDF (A4)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Exportar CSV</span>
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => exportRecordsToCSV(records)}
-          className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors self-start sm:self-auto"
-        >
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-          <span>Exportar Relatório CSV</span>
-        </button>
+        {/* Grade de Filtros Dinâmicos */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700 inline-flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-[#2B5B84]" />
+              Filtros do Relatório ({filteredRecords.length} de {records.length} registros ativos)
+            </span>
+            <div className="flex items-center gap-3">
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs font-medium text-[#2B5B84] hover:text-[#1B365D] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Limpar filtros</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onNavigateToRecords}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>Ver Registros</span>
+              </button>
+              <button
+                type="button"
+                onClick={onNavigateToForm}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>Nova Notificação</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {/* Filtro Global de Período */}
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-slate-600">
+                Período
+              </label>
+              <select
+                value={filters.periodMode}
+                onChange={(e) => {
+                  const mode = e.target.value as ReportFilters['periodMode'];
+                  setFilters((prev) => ({
+                    ...prev,
+                    periodMode: mode,
+                    selectedMonth:
+                      mode === 'month' ? prev.selectedMonth || filterOptions.months[0] || '' : '',
+                  }));
+                }}
+                className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#2B5B84]"
+              >
+                <option value="all">Todos os períodos</option>
+                {filterOptions.months.length > 0 && <option value="month">Por mês</option>}
+                <option value="range">Intervalo de datas</option>
+              </select>
+            </div>
+
+            {/* Dimensão 1: Ambiente / Setor */}
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-slate-600">
+                Dimensão 1 (Ambiente)
+              </label>
+              <select
+                value={filters.dimension1}
+                onChange={(e) => setFilters((prev) => ({ ...prev, dimension1: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#2B5B84]"
+              >
+                <option value="all">Todos os Ambientes</option>
+                {filterOptions.locations.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Dimensão 2: Tipo de Ocorrência */}
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-slate-600">
+                Dimensão 2 (Ocorrência)
+              </label>
+              <select
+                value={filters.dimension2}
+                onChange={(e) => setFilters((prev) => ({ ...prev, dimension2: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#2B5B84]"
+              >
+                <option value="all">Todas as Ocorrências</option>
+                {filterOptions.occurrences.map((occ) => (
+                  <option key={occ} value={occ}>
+                    {occ}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Status */}
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-slate-600">
+                Status do Registro
+              </label>
+              <select
+                value={filters.statusFilter}
+                onChange={(e) => setFilters((prev) => ({ ...prev, statusFilter: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-[#2B5B84]"
+              >
+                <option value="all">Todos os Status</option>
+                <option value="Pendente">Pendente</option>
+                <option value="Em Análise">Em Análise</option>
+                <option value="Corrigido">Corrigido</option>
+                <option value="Arquivado">Arquivado</option>
+              </select>
+            </div>
+
+            {/* Meta de Referência (%) */}
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-slate-600 flex items-center gap-1">
+                <Target className="w-3 h-3 text-[#B91C1C]" />
+                <span>Meta de Tratativa (%)</span>
+              </label>
+              <select
+                value={filters.targetPct}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, targetPct: Number(e.target.value) }))
+                }
+                className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-mono tabular-nums focus:outline-hidden focus:ring-2 focus:ring-[#2B5B84]"
+              >
+                {[60, 70, 75, 80, 85, 90, 95, 100].map((v) => (
+                  <option key={v} value={v}>
+                    Meta {v}%
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Controles secundários de período quando "Por mês" ou "Intervalo" está ativo */}
+          {filters.periodMode === 'month' && filterOptions.months.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] font-medium text-slate-500">Mês selecionado:</span>
+              <select
+                value={filters.selectedMonth}
+                onChange={(e) => setFilters((prev) => ({ ...prev, selectedMonth: e.target.value }))}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
+              >
+                {filterOptions.months.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthOption(m)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {filters.periodMode === 'range' && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] font-medium text-slate-500">De:</label>
+                <input
+                  type="date"
+                  value={filters.startDate}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, startDate: e.target.value }))}
+                  className="px-2.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] font-medium text-slate-500">Até:</label>
+                <input
+                  type="date"
+                  value={filters.endDate}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, endDate: e.target.value }))}
+                  className="px-2.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Key Metric Counters */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <span className="text-xs text-slate-500 font-medium block">Total Notificado</span>
-          <span className="text-2xl sm:text-3xl font-bold text-slate-900 font-mono tabular-nums block mt-1">
-            {total}
-          </span>
-          <span className="text-[11px] text-slate-400 mt-1 block">Todas as inconsistências</span>
-        </div>
-
-        <div className="bg-white rounded-xl border border-rose-200 p-4 shadow-xs bg-rose-50/20">
-          <span className="text-xs text-rose-700 font-medium block">Rasuras em Prontuário</span>
-          <span className="text-2xl sm:text-3xl font-bold text-rose-800 font-mono tabular-nums block mt-1">
-            {rasuraCount}
-          </span>
-          <span className="text-[11px] text-rose-600/80 mt-1 block">
-            {total > 0 ? `${Math.round((rasuraCount / total) * 100)}% do total` : '0%'}
-          </span>
-        </div>
-
-        <div className="bg-white rounded-xl border border-amber-200 p-4 shadow-xs bg-amber-50/20">
-          <span className="text-xs text-amber-800 font-medium block">Folhas e DNVs Avulsas</span>
-          <span className="text-2xl sm:text-3xl font-bold text-amber-900 font-mono tabular-nums block mt-1">
-            {dnvCount + folhaAvulsaCount}
-          </span>
-          <span className="text-[11px] text-amber-700/80 mt-1 block">Risco de perda documental</span>
-        </div>
-
-        <div className="bg-white rounded-xl border border-sky-200 p-4 shadow-xs bg-sky-50/20">
-          <span className="text-xs text-sky-800 font-medium block">Documentos Danificados</span>
-          <span className="text-2xl sm:text-3xl font-bold text-sky-900 font-mono tabular-nums block mt-1">
-            {danificadoCount}
-          </span>
-          <span className="text-[11px] text-sky-700/80 mt-1 block">Necessitam restauração</span>
-        </div>
-      </div>
-
-      {/* Breakdown Grids */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Sectors / Locations */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-sky-700" />
-              Ocorrências por Setor / Ambiente
-            </h2>
-            <span className="text-xs text-slate-400 font-mono">{sortedLocations.length} setores</span>
-          </div>
-
-          <div className="space-y-3">
-            {sortedLocations.map(([loc, count]) => {
-              const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-              return (
-                <div key={loc} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-800 truncate">{loc}</span>
-                    <span className="font-mono text-slate-500 tabular-nums">
-                      {count} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-sky-600 rounded-full transition-all duration-300"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Occurrences Types */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600" />
-              Distribuição por Tipo de Falha
-            </h2>
-            <span className="text-xs text-slate-400 font-mono">{sortedOccurrences.length} tipos</span>
-          </div>
-
-          <div className="space-y-3">
-            {sortedOccurrences.map(([occ, count]) => {
-              const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-              return (
-                <div key={occ} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-800 truncate">{occ}</span>
-                    <span className="font-mono text-slate-500 tabular-nums">
-                      {count} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        occ.includes('Rasura')
-                          ? 'bg-rose-500'
-                          : occ.includes('DNV')
-                          ? 'bg-amber-500'
-                          : 'bg-indigo-500'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Guidelines Box */}
-      <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-2">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-          <ShieldAlert className="w-4 h-4 text-sky-700" />
-          Diretrizes da Comissão de Revisão de Prontuários (CRP - CISAM)
-        </h3>
-        <p className="text-xs text-slate-600 leading-relaxed">
-          Conforme a Resolução CFM nº 1.638/2002 e normas institucionais do CISAM, as anotações nos prontuários médicos não devem conter rasuras, corretivos ou campos em branco. Quaisquer correções devem ser efetuadas entre parênteses ou com a expressão &quot;digo&quot;, acompanhadas de data, carimbo e assinatura do profissional.
-        </p>
+      {/* Folha Única A4 Retrato (com scroll horizontal suave apenas em telas menores que 210mm) */}
+      <div className="overflow-x-auto pb-2 print:overflow-visible print:pb-0">
+        <ExecutiveIndicatorReport report={reportModel} />
       </div>
     </div>
   );

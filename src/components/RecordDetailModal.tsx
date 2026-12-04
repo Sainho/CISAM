@@ -14,7 +14,8 @@ import {
   KeyRound,
   Mail,
   Eye,
-  EyeOff
+  EyeOff,
+  RefreshCw
 } from 'lucide-react';
 import { ProntuarioRecord } from '../types/form';
 import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
@@ -67,6 +68,18 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [emailFeedback, setEmailFeedback] = useState<string | null>(null);
+
+  const refreshAuthStatus = () => {
+    setLoadingAuthStatus(true);
+    setAuthError(null);
+    return getChiefAuthStatus()
+      .then((res) => {
+        setAuthStatus(res);
+      })
+      .finally(() => {
+        setLoadingAuthStatus(false);
+      });
+  };
 
   useEffect(() => {
     if (!record) return;
@@ -458,13 +471,21 @@ export const RecordDetailModal: React.FC<RecordDetailModalProps> = ({
                     <span>Verificando situação da senha da coordenação...</span>
                   </div>
                 ) : authStatus?.needsScriptUpdate ? (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-2">
                     <p className="font-semibold">Atualização pendente no Google Apps Script</p>
                     <p>
                       Publique a nova versão do arquivo <code className="font-mono">google-apps-script/Code.gs</code> na conta{' '}
                       <strong className="font-mono">{SENDER_EMAIL}</strong> para ativar o envio do link de senha para{' '}
                       <strong className="font-mono">{CHIEF_EMAIL}</strong> e a validação de status.
                     </p>
+                    <button
+                      type="button"
+                      onClick={refreshAuthStatus}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-md transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Verificar novamente</span>
+                    </button>
                   </div>
                 ) : authStatus && !authStatus.passwordConfigured ? (
                   <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg space-y-2.5 text-xs text-sky-950">

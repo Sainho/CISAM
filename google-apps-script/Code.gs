@@ -49,6 +49,16 @@ function doGet() {
   return createJsonResponse(buildAuthStatusPayload(true));
 }
 
+/**
+ * Execute esta função diretamente no editor do Apps Script (botão "Executar") para:
+ * 1) Autorizar as permissões de envio de e-mail na conta controleavaliacao.cisam@upe.br
+ * 2) Enviar imediatamente o e-mail com o link de criação de senha para suzemires.marcia@upe.br
+ */
+function enviarEmailCriacaoSenhaAgora() {
+  var result = handleSendChiefSetupEmail();
+  Logger.log(result.getContent());
+}
+
 function doPost(e) {
   try {
     if (!e || !e.postData || !e.postData.contents) {

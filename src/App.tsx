@@ -101,7 +101,7 @@ export default function App() {
         />
 
         {/* Main Content Area */}
-        <main className="flex-1 pb-12">
+        <main className="flex-1 pb-12 print:pb-0">
           {currentTab === 'form' && (
             <CisamForm
               onSubmitSuccess={handleFormSuccess}
