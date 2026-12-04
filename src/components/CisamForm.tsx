@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { LocationOption, OccurrenceType, OccurrenceDetailsMap, FormDataState, PhotoAttachment, ProntuarioRecord } from '../types/form';
 import { PhotoCapture } from './PhotoCapture';
+import { DocumentSelectDropdown } from './DocumentSelectDropdown';
 import { saveDraft, getDraft, clearDraft, generateNextProtocolNumber } from '../utils/storage';
 import { uploadPhotoToDrive, buildProntuarioFileName, CISAM_DRIVE_FOLDER_URL } from '../services/googleDrive';
 
@@ -45,46 +46,72 @@ interface OccurrenceOptionConfig {
   label: OccurrenceType;
   requiresDescription: boolean;
   openField?: {
+    kind: 'document-select' | 'text';
     placeholder: string;
     errorMessage: string;
   };
 }
 
 const OCCURRENCE_OPTIONS: OccurrenceOptionConfig[] = [
-  { label: 'Rasura', requiresDescription: true },
-  { label: 'Documento danificado ou rasgado', requiresDescription: true },
-  { label: 'Folha avulsa sem protocolar', requiresDescription: false },
-  { label: 'DNV rosa avulsa', requiresDescription: false },
-  { label: 'DNV branca', requiresDescription: false },
-  { label: 'DNV amarela', requiresDescription: false },
+  {
+    label: 'Anexo indevido',
+    requiresDescription: false,
+    openField: {
+      kind: 'document-select',
+      placeholder: 'Selecione o(s) documento(s) anexado(s) indevidamente...',
+      errorMessage: 'Selecione o(s) documento(s) anexado(s) indevidamente.',
+    },
+  },
   {
     label: 'Ausência de Documento',
     requiresDescription: false,
     openField: {
-      placeholder: 'Especifique o(s) documento(s) faltante(s)...',
-      errorMessage: 'Especifique o(s) documento(s) faltante(s).',
+      kind: 'document-select',
+      placeholder: 'Selecione o(s) documento(s) faltante(s)...',
+      errorMessage: 'Selecione o(s) documento(s) faltante(s).',
+    },
+  },
+  {
+    label: 'Documento danificado ou rasgado',
+    requiresDescription: true,
+    openField: {
+      kind: 'document-select',
+      placeholder: 'Selecione o(s) documento(s) danificado(s) ou rasgado(s)...',
+      errorMessage: 'Selecione o(s) documento(s) danificado(s) ou rasgado(s).',
     },
   },
   {
     label: 'Documento de Terceiro',
     requiresDescription: false,
     openField: {
-      placeholder: 'Especifique o(s) documento(s) de terceiro...',
-      errorMessage: 'Especifique o(s) documento(s) de terceiro.',
+      kind: 'document-select',
+      placeholder: 'Selecione o(s) documento(s) de terceiro...',
+      errorMessage: 'Selecione o(s) documento(s) de terceiro.',
     },
   },
   {
-    label: 'Anexo indevido',
+    label: 'Folha avulsa sem protocolar',
     requiresDescription: false,
     openField: {
-      placeholder: 'Especifique o(s) documento(s) anexado(s) indevidamente...',
-      errorMessage: 'Especifique o(s) documento(s) anexado(s) indevidamente.',
+      kind: 'document-select',
+      placeholder: 'Selecione o(s) documento(s) / folha(s) avulsa(s)...',
+      errorMessage: 'Selecione o(s) documento(s) / folha(s) avulsa(s).',
+    },
+  },
+  {
+    label: 'Rasura',
+    requiresDescription: true,
+    openField: {
+      kind: 'document-select',
+      placeholder: 'Selecione o(s) documento(s) com rasura...',
+      errorMessage: 'Selecione o(s) documento(s) com rasura.',
     },
   },
   {
     label: 'Outro',
     requiresDescription: true,
     openField: {
+      kind: 'text',
       placeholder: 'Especifique a ocorrência...',
       errorMessage: 'Especifique o tipo da ocorrência.',
     },
@@ -121,11 +148,14 @@ function normalizeDraft(draft: FormDataState | null): FormDataState {
       ]
     : [];
 
-  const migratedOcorrencias: OccurrenceType[] = Array.isArray(draft.tiposOcorrencia)
-    ? draft.tiposOcorrencia
-    : draft.tipoOcorrencia
-    ? [draft.tipoOcorrencia]
-    : [];
+  const activeOptionLabels = new Set(OCCURRENCE_OPTIONS.map((opt) => opt.label));
+  const migratedOcorrencias: OccurrenceType[] = (
+    Array.isArray(draft.tiposOcorrencia)
+      ? draft.tiposOcorrencia
+      : draft.tipoOcorrencia
+      ? [draft.tipoOcorrencia]
+      : []
+  ).filter((item) => activeOptionLabels.has(item));
 
   const migratedDetalhes: OccurrenceDetailsMap = {
     ...(draft.ocorrenciasDetalhes || {}),
@@ -273,7 +303,8 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
       prontuario: '489230',
       tiposOcorrencia: ['Rasura', 'Ausência de Documento'],
       ocorrenciasDetalhes: {
-        'Ausência de Documento': 'Termo de Consentimento Livre e Esclarecido (TCLE)',
+        'Rasura': 'Ficha de Dados do Parto',
+        'Ausência de Documento': 'Termo de Responsabilidade',
       },
       descricao: 'Rasura visível no traçado das contrações uterinas às 10h30 no partograma, sem correção identificada com carimbo e assinatura.',
       fotos: [
@@ -789,23 +820,34 @@ export const CisamForm: React.FC<CisamFormProps> = ({ onSubmitSuccess, onSaveRec
                       </div>
                       {opt.openField && (
                         <span className="text-[11px] text-slate-400 font-normal ml-2 text-right shrink-0">
-                          Especificar documento(s)
+                          {opt.openField.kind === 'document-select'
+                            ? 'Selecionar documento(s)'
+                            : 'Especificar ocorrência'}
                         </span>
                       )}
                     </label>
 
-                    {/* Campo aberto para opções que exigem especificação */}
+                    {/* Campo de especificação (lista suspensa pesquisável de documentos ou texto livre) */}
                     {opt.openField && isSelected && (
                       <div id={`field-${detailErrorKey}`} className="mt-2 ml-7 pl-1">
-                        <input
-                          type="text"
-                          placeholder={opt.openField.placeholder}
-                          value={formData.ocorrenciasDetalhes[opt.label] || ''}
-                          onChange={(e) => handleOccurrenceDetailChange(opt.label, e.target.value)}
-                          className={`w-full px-3 py-2 text-sm bg-white rounded-lg border ${
-                            detailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300 focus:ring-sky-500'
-                          } focus:outline-hidden focus:ring-2`}
-                        />
+                        {opt.openField.kind === 'document-select' ? (
+                          <DocumentSelectDropdown
+                            value={formData.ocorrenciasDetalhes[opt.label] || ''}
+                            onChange={(val) => handleOccurrenceDetailChange(opt.label, val)}
+                            placeholder={opt.openField.placeholder}
+                            hasError={Boolean(detailError)}
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            placeholder={opt.openField.placeholder}
+                            value={formData.ocorrenciasDetalhes[opt.label] || ''}
+                            onChange={(e) => handleOccurrenceDetailChange(opt.label, e.target.value)}
+                            className={`w-full px-3 py-2 text-sm bg-white rounded-lg border ${
+                              detailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300 focus:ring-sky-500'
+                            } focus:outline-hidden focus:ring-2`}
+                          />
+                        )}
                         {detailError && (
                           <p className="text-xs font-medium text-rose-600 mt-1">
                             {detailError}

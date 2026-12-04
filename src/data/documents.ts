@@ -1,0 +1,53 @@
+/**
+ * Lista oficial de documentos de prontuário do CISAM/UPE,
+ * ordenada alfabeticamente em português (pt-BR).
+ */
+const RAW_DOCUMENT_TYPES: string[] = [
+  'Resumo/Sumário de alta',
+  'Laudo de solicitação de internação',
+  'Ficha de Transferência Interna',
+  'Ficha de Transferência Externa',
+  'Ficha de Transferência',
+  'Ficha do Óbito',
+  'Certidão de Nascimento',
+  'Ficha de Internamento Obstétrico',
+  'Ficha de Pronto Atendimento',
+  'Ficha de Dados do Parto',
+  'Ficha de Assistência ao RN na Sala de Parto',
+  'Ficha de Anestesia',
+  'Relatório/Descrição de Cirurgia',
+  'Ficha de Sala Cirúrgica',
+  'Ficha de Notificação Laqueadura Tubária',
+  'Check-list de curativo',
+  'Exame Detalhado',
+  'Evolução Médica / Evolução de Puerpério',
+  'Evolução de Enfermeiro / Enfermagem',
+  'Evolução de Técnico de Enfermagem (SSVV)',
+  'Evolução de outros profissionais (Fono)',
+  'Evolução de outros profissionais (Fisio)',
+  'Evolução de outros profissionais (Psico)',
+  'Evolução de outros profissionais',
+  'Prescrição Médica / Enfermeiro Obstetra',
+  'Prescrição Médica (NEO)',
+  'Controle Antimicrobiano / Microbiano',
+  'Sistematização',
+  'Balanço Hídrico',
+  'Exames realizados no CISAM',
+  'Exames realizados fora do CISAM',
+  'Exames Neurológicos',
+  'Exames (gerais)',
+  'História Ginecológica Pregressa',
+  'Atendimento em Caso de Gravidez Decorrente à Violência Sexual',
+  'Atendimento Social',
+  'Atendimento Psicológico Inicial',
+  'Termo de Responsabilidade',
+  'Termo de Consentimento Livre e Esclarecido para Interrupção da Gravidez',
+  'Termo de Relato Circunstanciado',
+  'Termo de Aprovação de Interrupção da Gravidez',
+  'Parecer Técnico',
+  'DNV',
+];
+
+export const DOCUMENT_TYPES: string[] = [...RAW_DOCUMENT_TYPES].sort((a, b) =>
+  a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+);

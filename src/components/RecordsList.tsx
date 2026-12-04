@@ -156,15 +156,15 @@ export const RecordsList: React.FC<RecordsListProps> = ({
               className="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-500 text-slate-700"
             >
               <option value="all">Todos os Tipos de Ocorrência</option>
-              <option value="Rasura">Rasura</option>
-              <option value="Documento danificado ou rasgado">Documento danificado ou rasgado</option>
-              <option value="Folha avulsa sem protocolar">Folha avulsa sem protocolar</option>
-              <option value="DNV rosa avulsa">DNV rosa avulsa</option>
-              <option value="DNV branca">DNV branca</option>
-              <option value="DNV amarela">DNV amarela</option>
-              <option value="Ausência de Documento">Ausência de Documento</option>
-              <option value="Documento de Terceiro">Documento de Terceiro</option>
               <option value="Anexo indevido">Anexo indevido</option>
+              <option value="Ausência de Documento">Ausência de Documento</option>
+              <option value="DNV amarela">DNV amarela</option>
+              <option value="DNV branca">DNV branca</option>
+              <option value="DNV rosa avulsa">DNV rosa avulsa</option>
+              <option value="Documento danificado ou rasgado">Documento danificado ou rasgado</option>
+              <option value="Documento de Terceiro">Documento de Terceiro</option>
+              <option value="Folha avulsa sem protocolar">Folha avulsa sem protocolar</option>
+              <option value="Rasura">Rasura</option>
               <option value="Outro">Outro</option>
             </select>
           </div>
